@@ -115,6 +115,59 @@ assert_contains "$tmp_dir/sidecar-connect-to.yaml" 'authority = sys.env("OTLP_EG
 assert_contains "$tmp_dir/sidecar-connect-to.yaml" 'server_name = sys.env("OTLP_EGRESS_SERVER_NAME")'
 assert_contains "$tmp_dir/sidecar-connect-to.yaml" 'include_system_ca_certs_pool = true'
 
+# The sidecar egresses over the transport otel.protocol selects for the
+# connector, to the endpoints the connector would export to directly.
+assert_contains "$tmp_dir/sidecar.yaml" 'otelcol.exporter.otlp "telemetry" {'
+assert_not_contains "$tmp_dir/sidecar.yaml" 'otlphttp'
+assert_not_contains "$tmp_dir/sidecar.yaml" 'OTLP_EGRESS_TRACES_ENDPOINT'
+default_endpoints=(--set-string otel.metricsEndpoint= --set-string otel.tracesEndpoint= --set-string otel.logsEndpoint=)
+render sidecar-http "$fixtures/sidecar-values.yaml" "${default_endpoints[@]}" --set-string otel.protocol=http/json
+assert_contains "$tmp_dir/sidecar-http.yaml" 'otelcol.exporter.otlphttp "telemetry" {'
+assert_contains "$tmp_dir/sidecar-http.yaml" 'encoding         = "proto"'
+assert_contains "$tmp_dir/sidecar-http.yaml" 'traces  = [otelcol.exporter.otlphttp.telemetry.input]'
+assert_contains "$tmp_dir/sidecar-http.yaml" 'headers  = { "Host" = sys.env("OTLP_EGRESS_AUTHORITY") }'
+assert_not_contains "$tmp_dir/sidecar-http.yaml" 'otelcol.exporter.otlp "telemetry"'
+assert_not_contains "$tmp_dir/sidecar-http.yaml" 'otelcol.exporter.otlp.telemetry'
+assert_contains "$tmp_dir/sidecar-http.yaml" 'value: "http://127.0.0.1:4318/v1/traces"'
+[[ "$(sidecar_env "$tmp_dir/sidecar-http.yaml" OTLP_EGRESS_ENDPOINT)" == '"https://telemetry.traversal.com"' ]] ||
+  fail "OTLP/HTTP OTLP_EGRESS_ENDPOINT is not the base URL"
+for signal in metrics traces logs; do
+  name="OTLP_EGRESS_$(printf '%s' "$signal" | tr '[:lower:]' '[:upper:]')_ENDPOINT"
+  [[ "$(sidecar_env "$tmp_dir/sidecar-http.yaml" "$name")" == "\"https://telemetry.traversal.com/v1/$signal\"" ]] ||
+    fail "$name is not the default OTLP/HTTP endpoint"
+done
+
+# With otel.connectTo, OTLP/HTTP dials that address at each endpoint's path,
+# while Host keeps the logical authority and SNI the logical host.
+render sidecar-http-connect-to "$fixtures/sidecar-values.yaml" --set-string otel.protocol=http/json \
+  --set-string otel.metricsEndpoint=https://telemetry.example.invalid:8443/ingest/v1/metrics \
+  --set-string otel.tracesEndpoint=https://telemetry.example.invalid:8443/ingest/v1/traces \
+  --set-string otel.logsEndpoint=https://telemetry.example.invalid:8443/ingest/v1/logs \
+  --set-string otel.connectTo=gateway.example.invalid:443
+[[ "$(sidecar_env "$tmp_dir/sidecar-http-connect-to.yaml" OTLP_EGRESS_ENDPOINT)" == '"https://gateway.example.invalid:443"' ]] ||
+  fail "otel.connectTo is not the OTLP/HTTP base URL"
+[[ "$(sidecar_env "$tmp_dir/sidecar-http-connect-to.yaml" OTLP_EGRESS_METRICS_ENDPOINT)" == '"https://gateway.example.invalid:443/ingest/v1/metrics"' ]] ||
+  fail "OTLP/HTTP metrics URL does not dial otel.connectTo at the logical path"
+[[ "$(sidecar_env "$tmp_dir/sidecar-http-connect-to.yaml" OTLP_EGRESS_AUTHORITY)" == '"telemetry.example.invalid:8443"' ]] ||
+  fail "OTLP/HTTP Host is not the logical authority"
+[[ "$(sidecar_env "$tmp_dir/sidecar-http-connect-to.yaml" OTLP_EGRESS_SERVER_NAME)" == '"telemetry.example.invalid"' ]] ||
+  fail "OTLP/HTTP TLS server name is not the logical host"
+
+# http/protobuf exports over gRPC in the connector, so it does in the sidecar.
+render sidecar-http-protobuf "$fixtures/sidecar-values.yaml" "${default_endpoints[@]}" --set-string otel.protocol=http/protobuf
+assert_contains "$tmp_dir/sidecar-http-protobuf.yaml" 'otelcol.exporter.otlp "telemetry" {'
+[[ "$(sidecar_env "$tmp_dir/sidecar-http-protobuf.yaml" OTLP_EGRESS_ENDPOINT)" == '"telemetry.traversal.com:4317"' ]] ||
+  fail "http/protobuf sidecar egress is not the default gRPC endpoint"
+
+# Direct export defaults to the same endpoint shapes.
+for case in grpc:https://telemetry.traversal.com:4317 http/protobuf:https://telemetry.traversal.com:4317 \
+  http/json:https://telemetry.traversal.com/v1/metrics :https://telemetry.traversal.com/v1/metrics; do
+  protocol=${case%%:*}
+  render direct-default "$fixtures/direct-export-values.yaml" "${default_endpoints[@]}" --set-string "otel.protocol=$protocol"
+  assert_contains "$tmp_dir/direct-default.yaml" $'            - name: OTEL_EXPORTER_OTLP_METRICS_ENDPOINT\n              value: "'"${case#*:}"'"'
+done
+assert_not_contains "$tmp_dir/direct-default.yaml" 'OTEL_EXPORTER_OTLP_PROTOCOL'
+
 render disabled "$fixtures/telemetry-disabled-values.yaml"
 assert_contains "$tmp_dir/disabled.yaml" 'name: TRAVERSAL_DISABLE_TELEMETRY'
 assert_contains "$tmp_dir/disabled.yaml" 'value: "true"'
@@ -207,7 +260,17 @@ actual=$(grep -Fc 'mountPath: /etc/traversal-tls/controller' "$tmp_dir/sidecar.y
 [[ "$actual" == 2 ]] || fail "sidecar: expected the controller TLS mount in both containers, got $actual"
 assert_render_fails non-boolean 'disableTelemetry must be a boolean' "${common[@]}" --set-string disableTelemetry=false
 assert_render_fails sidecar-no-tls 'otel.sidecar.enabled requires controllerTLS' -f "$fixtures/sidecar-values.yaml" --set controllerTLS.existingSecret=
-assert_render_fails divergent-sidecar 'requires a single OTLP egress endpoint' -f "$fixtures/sidecar-values.yaml" --set otel.logsEndpoint=https://logs.example.invalid:4317
+assert_render_fails divergent-sidecar 'requires a single OTLP egress host' -f "$fixtures/sidecar-values.yaml" --set otel.logsEndpoint=https://logs.example.invalid:4317
+# A path is refused on the logical endpoint, with or without otel.connectTo.
+assert_render_fails sidecar-grpc-path 'otel.logsEndpoint must be an https://host:port URL with no path' \
+  -f "$fixtures/sidecar-values.yaml" --set-string otel.logsEndpoint=https://telemetry.example.invalid:4317/v1/logs \
+  --set-string otel.connectTo=gateway.example.invalid:443
+# OTLP/HTTP posts to the URL as given, so a host:port endpoint is refused in
+# both modes rather than posting to "/".
+assert_render_fails sidecar-http-pathless 'otel.logsEndpoint needs a path' \
+  -f "$fixtures/sidecar-values.yaml" --set-string otel.protocol=http/json
+assert_render_fails direct-http-pathless 'otel.logsEndpoint needs a path' \
+  "${common[@]}" --set-string otel.protocol=http/json --set-string otel.logsEndpoint=https://telemetry.example.invalid:4318
 assert_render_fails invalid-endpoint 'must be an https:// URL' "${common[@]}" --set otel.logsEndpoint=not-a-url
 assert_render_fails insecure-endpoint 'must be an https:// URL' "${common[@]}" --set otel.logsEndpoint=http://telemetry.example.invalid:4317
 assert_render_fails missing-endpoint-host 'must be an https:// URL' "${common[@]}" --set-string otel.logsEndpoint=https://:4317
