@@ -87,73 +87,84 @@ assert_contains "$tmp_dir/sidecar.yaml" 'name: telemetry-sidecar'
 assert_contains "$tmp_dir/sidecar.yaml" 'name: sidecar-traversal-connector-telemetry-sidecar'
 assert_contains "$tmp_dir/sidecar.yaml" 'name: ci-controller-tls'
 assert_contains "$tmp_dir/sidecar.yaml" 'value: "http://127.0.0.1:4318/v1/metrics"'
-# The exporter's :authority is the bare host, equal to its TLS server name:
-# grpc-go refuses to start an exporter whose two differ, as host:port did.
 sidecar_env() {
   awk -v want="$2" '$0 ~ "- name: " want "$" { getline; sub(/.*value: /, ""); print; exit }' "$1"
 }
-[[ "$(sidecar_env "$tmp_dir/sidecar.yaml" OTLP_EGRESS_AUTHORITY)" == '"telemetry.example.invalid"' ]] ||
-  fail "OTLP_EGRESS_AUTHORITY is not the bare host"
-[[ "$(sidecar_env "$tmp_dir/sidecar.yaml" OTLP_EGRESS_SERVER_NAME)" == '"telemetry.example.invalid"' ]] ||
-  fail "OTLP_EGRESS_SERVER_NAME is not the bare host"
-[[ "$(sidecar_env "$tmp_dir/sidecar.yaml" OTLP_EGRESS_ENDPOINT)" == '"telemetry.example.invalid:4317"' ]] ||
-  fail "OTLP_EGRESS_ENDPOINT is not host:port"
 # The sidecar has probes on Alloy's own health endpoints, as policies such as
 # Kyverno's require-pod-probes ask of every container.
 assert_contains "$tmp_dir/sidecar.yaml" "GET /-/healthy HTTP/1.0"
 assert_contains "$tmp_dir/sidecar.yaml" "GET /-/ready HTTP/1.0"
 
-render sidecar-connect-to "$fixtures/sidecar-values.yaml" \
-  --set-string otel.connectTo=telemetry-istio.traversal-gateways.svc.cluster.local:443
-assert_not_contains "$tmp_dir/sidecar-connect-to.yaml" 'OTEL_EXPORTER_OTLP_CONNECT_TO'
-assert_contains "$tmp_dir/sidecar-connect-to.yaml" 'value: "telemetry-istio.traversal-gateways.svc.cluster.local:443"'
-[[ "$(sidecar_env "$tmp_dir/sidecar-connect-to.yaml" OTLP_EGRESS_ENDPOINT)" == '"telemetry-istio.traversal-gateways.svc.cluster.local:443"' ]] ||
-  fail "otel.connectTo is not the sidecar's dial target"
-[[ "$(sidecar_env "$tmp_dir/sidecar-connect-to.yaml" OTLP_EGRESS_AUTHORITY)" == '"telemetry.example.invalid"' ]] ||
-  fail "OTLP_EGRESS_AUTHORITY is not the bare logical host with otel.connectTo"
-assert_contains "$tmp_dir/sidecar-connect-to.yaml" 'authority = sys.env("OTLP_EGRESS_AUTHORITY")'
-assert_contains "$tmp_dir/sidecar-connect-to.yaml" 'server_name = sys.env("OTLP_EGRESS_SERVER_NAME")'
-assert_contains "$tmp_dir/sidecar-connect-to.yaml" 'include_system_ca_certs_pool = true'
-
 # The sidecar egresses over the transport otel.protocol selects for the
-# connector, to the endpoints the connector would export to directly.
-assert_contains "$tmp_dir/sidecar.yaml" 'otelcol.exporter.otlp "telemetry" {'
-assert_not_contains "$tmp_dir/sidecar.yaml" 'otlphttp'
-assert_not_contains "$tmp_dir/sidecar.yaml" 'OTLP_EGRESS_TRACES_ENDPOINT'
-default_endpoints=(--set-string otel.metricsEndpoint= --set-string otel.tracesEndpoint= --set-string otel.logsEndpoint=)
-render sidecar-http "$fixtures/sidecar-values.yaml" "${default_endpoints[@]}" --set-string otel.protocol=http/json
-assert_contains "$tmp_dir/sidecar-http.yaml" 'otelcol.exporter.otlphttp "telemetry" {'
-assert_contains "$tmp_dir/sidecar-http.yaml" 'encoding         = "proto"'
-assert_contains "$tmp_dir/sidecar-http.yaml" 'traces  = [otelcol.exporter.otlphttp.telemetry.input]'
-assert_contains "$tmp_dir/sidecar-http.yaml" 'headers  = { "Host" = sys.env("OTLP_EGRESS_AUTHORITY") }'
-assert_not_contains "$tmp_dir/sidecar-http.yaml" 'otelcol.exporter.otlp "telemetry"'
-assert_not_contains "$tmp_dir/sidecar-http.yaml" 'otelcol.exporter.otlp.telemetry'
-assert_contains "$tmp_dir/sidecar-http.yaml" 'value: "http://127.0.0.1:4318/v1/traces"'
-[[ "$(sidecar_env "$tmp_dir/sidecar-http.yaml" OTLP_EGRESS_ENDPOINT)" == '"https://telemetry.traversal.com"' ]] ||
+# connector, to the endpoints the connector would export to directly. The
+# default, http/json, is OTLP/HTTP: protobuf bodies and a URL per signal.
+assert_contains "$tmp_dir/sidecar.yaml" 'otelcol.exporter.otlphttp "telemetry" {'
+assert_contains "$tmp_dir/sidecar.yaml" 'encoding         = "proto"'
+assert_contains "$tmp_dir/sidecar.yaml" 'traces  = [otelcol.exporter.otlphttp.telemetry.input]'
+assert_contains "$tmp_dir/sidecar.yaml" 'headers  = { "Host" = sys.env("OTLP_EGRESS_AUTHORITY") }'
+assert_not_contains "$tmp_dir/sidecar.yaml" 'otelcol.exporter.otlp "telemetry"'
+assert_not_contains "$tmp_dir/sidecar.yaml" 'otelcol.exporter.otlp.telemetry'
+[[ "$(sidecar_env "$tmp_dir/sidecar.yaml" OTLP_EGRESS_ENDPOINT)" == '"https://telemetry.example.invalid"' ]] ||
   fail "OTLP/HTTP OTLP_EGRESS_ENDPOINT is not the base URL"
+[[ "$(sidecar_env "$tmp_dir/sidecar.yaml" OTLP_EGRESS_AUTHORITY)" == '"telemetry.example.invalid"' ]] ||
+  fail "OTLP/HTTP Host is not the logical authority"
+[[ "$(sidecar_env "$tmp_dir/sidecar.yaml" OTLP_EGRESS_SERVER_NAME)" == '"telemetry.example.invalid"' ]] ||
+  fail "OTLP_EGRESS_SERVER_NAME is not the bare host"
 for signal in metrics traces logs; do
   name="OTLP_EGRESS_$(printf '%s' "$signal" | tr '[:lower:]' '[:upper:]')_ENDPOINT"
-  [[ "$(sidecar_env "$tmp_dir/sidecar-http.yaml" "$name")" == "\"https://telemetry.traversal.com/v1/$signal\"" ]] ||
-    fail "$name is not the default OTLP/HTTP endpoint"
+  [[ "$(sidecar_env "$tmp_dir/sidecar.yaml" "$name")" == "\"https://telemetry.example.invalid/v1/$signal\"" ]] ||
+    fail "$name is not the configured OTLP/HTTP endpoint"
 done
 
 # With otel.connectTo, OTLP/HTTP dials that address at each endpoint's path,
 # while Host keeps the logical authority and SNI the logical host.
-render sidecar-http-connect-to "$fixtures/sidecar-values.yaml" --set-string otel.protocol=http/json \
+render sidecar-connect-to "$fixtures/sidecar-values.yaml" \
   --set-string otel.metricsEndpoint=https://telemetry.example.invalid:8443/ingest/v1/metrics \
   --set-string otel.tracesEndpoint=https://telemetry.example.invalid:8443/ingest/v1/traces \
   --set-string otel.logsEndpoint=https://telemetry.example.invalid:8443/ingest/v1/logs \
   --set-string otel.connectTo=gateway.example.invalid:443
-[[ "$(sidecar_env "$tmp_dir/sidecar-http-connect-to.yaml" OTLP_EGRESS_ENDPOINT)" == '"https://gateway.example.invalid:443"' ]] ||
+assert_not_contains "$tmp_dir/sidecar-connect-to.yaml" 'OTEL_EXPORTER_OTLP_CONNECT_TO'
+[[ "$(sidecar_env "$tmp_dir/sidecar-connect-to.yaml" OTLP_EGRESS_ENDPOINT)" == '"https://gateway.example.invalid:443"' ]] ||
   fail "otel.connectTo is not the OTLP/HTTP base URL"
-[[ "$(sidecar_env "$tmp_dir/sidecar-http-connect-to.yaml" OTLP_EGRESS_METRICS_ENDPOINT)" == '"https://gateway.example.invalid:443/ingest/v1/metrics"' ]] ||
+[[ "$(sidecar_env "$tmp_dir/sidecar-connect-to.yaml" OTLP_EGRESS_METRICS_ENDPOINT)" == '"https://gateway.example.invalid:443/ingest/v1/metrics"' ]] ||
   fail "OTLP/HTTP metrics URL does not dial otel.connectTo at the logical path"
-[[ "$(sidecar_env "$tmp_dir/sidecar-http-connect-to.yaml" OTLP_EGRESS_AUTHORITY)" == '"telemetry.example.invalid:8443"' ]] ||
+[[ "$(sidecar_env "$tmp_dir/sidecar-connect-to.yaml" OTLP_EGRESS_AUTHORITY)" == '"telemetry.example.invalid:8443"' ]] ||
   fail "OTLP/HTTP Host is not the logical authority"
-[[ "$(sidecar_env "$tmp_dir/sidecar-http-connect-to.yaml" OTLP_EGRESS_SERVER_NAME)" == '"telemetry.example.invalid"' ]] ||
+[[ "$(sidecar_env "$tmp_dir/sidecar-connect-to.yaml" OTLP_EGRESS_SERVER_NAME)" == '"telemetry.example.invalid"' ]] ||
   fail "OTLP/HTTP TLS server name is not the logical host"
 
+# grpc selects OTLP/gRPC, which dials a host:port. Its :authority is the bare
+# host, equal to its TLS server name: grpc-go refuses to start an exporter
+# whose two differ, as host:port did.
+grpc=(--set-string otel.protocol=grpc
+  --set-string otel.metricsEndpoint=https://telemetry.example.invalid:4317
+  --set-string otel.tracesEndpoint=https://telemetry.example.invalid:4317
+  --set-string otel.logsEndpoint=https://telemetry.example.invalid:4317)
+render sidecar-grpc "$fixtures/sidecar-values.yaml" "${grpc[@]}"
+assert_contains "$tmp_dir/sidecar-grpc.yaml" 'otelcol.exporter.otlp "telemetry" {'
+assert_not_contains "$tmp_dir/sidecar-grpc.yaml" 'otlphttp'
+assert_not_contains "$tmp_dir/sidecar-grpc.yaml" 'OTLP_EGRESS_TRACES_ENDPOINT'
+[[ "$(sidecar_env "$tmp_dir/sidecar-grpc.yaml" OTLP_EGRESS_AUTHORITY)" == '"telemetry.example.invalid"' ]] ||
+  fail "OTLP_EGRESS_AUTHORITY is not the bare host"
+[[ "$(sidecar_env "$tmp_dir/sidecar-grpc.yaml" OTLP_EGRESS_SERVER_NAME)" == '"telemetry.example.invalid"' ]] ||
+  fail "OTLP_EGRESS_SERVER_NAME is not the bare host"
+[[ "$(sidecar_env "$tmp_dir/sidecar-grpc.yaml" OTLP_EGRESS_ENDPOINT)" == '"telemetry.example.invalid:4317"' ]] ||
+  fail "OTLP_EGRESS_ENDPOINT is not host:port"
+
+render sidecar-grpc-connect-to "$fixtures/sidecar-values.yaml" "${grpc[@]}" \
+  --set-string otel.connectTo=telemetry-istio.traversal-gateways.svc.cluster.local:443
+assert_not_contains "$tmp_dir/sidecar-grpc-connect-to.yaml" 'OTEL_EXPORTER_OTLP_CONNECT_TO'
+assert_contains "$tmp_dir/sidecar-grpc-connect-to.yaml" 'value: "telemetry-istio.traversal-gateways.svc.cluster.local:443"'
+[[ "$(sidecar_env "$tmp_dir/sidecar-grpc-connect-to.yaml" OTLP_EGRESS_ENDPOINT)" == '"telemetry-istio.traversal-gateways.svc.cluster.local:443"' ]] ||
+  fail "otel.connectTo is not the sidecar's dial target"
+[[ "$(sidecar_env "$tmp_dir/sidecar-grpc-connect-to.yaml" OTLP_EGRESS_AUTHORITY)" == '"telemetry.example.invalid"' ]] ||
+  fail "OTLP_EGRESS_AUTHORITY is not the bare logical host with otel.connectTo"
+assert_contains "$tmp_dir/sidecar-grpc-connect-to.yaml" 'authority = sys.env("OTLP_EGRESS_AUTHORITY")'
+assert_contains "$tmp_dir/sidecar-grpc-connect-to.yaml" 'server_name = sys.env("OTLP_EGRESS_SERVER_NAME")'
+assert_contains "$tmp_dir/sidecar-grpc-connect-to.yaml" 'include_system_ca_certs_pool = true'
+
 # http/protobuf exports over gRPC in the connector, so it does in the sidecar.
+default_endpoints=(--set-string otel.metricsEndpoint= --set-string otel.tracesEndpoint= --set-string otel.logsEndpoint=)
 render sidecar-http-protobuf "$fixtures/sidecar-values.yaml" "${default_endpoints[@]}" --set-string otel.protocol=http/protobuf
 assert_contains "$tmp_dir/sidecar-http-protobuf.yaml" 'otelcol.exporter.otlp "telemetry" {'
 [[ "$(sidecar_env "$tmp_dir/sidecar-http-protobuf.yaml" OTLP_EGRESS_ENDPOINT)" == '"telemetry.traversal.com:4317"' ]] ||
@@ -173,10 +184,14 @@ assert_not_contains "$tmp_dir/direct-default.yaml" 'OTEL_EXPORTER_OTLP_PROTOCOL'
 render default-protocol "$fixtures/direct-export-values.yaml" "${default_endpoints[@]}"
 assert_contains "$tmp_dir/default-protocol.yaml" $'            - name: OTEL_EXPORTER_OTLP_PROTOCOL\n              value: "http/json"'
 assert_contains "$tmp_dir/default-protocol.yaml" $'            - name: OTEL_EXPORTER_OTLP_LOGS_ENDPOINT\n              value: "https://telemetry.traversal.com/v1/logs"'
-render default-protocol-sidecar "$fixtures/direct-export-values.yaml" "${default_endpoints[@]}" --set otel.sidecar.enabled=true
-assert_contains "$tmp_dir/default-protocol-sidecar.yaml" 'otelcol.exporter.otlphttp "telemetry" {'
-[[ "$(sidecar_env "$tmp_dir/default-protocol-sidecar.yaml" OTLP_EGRESS_TRACES_ENDPOINT)" == '"https://telemetry.traversal.com/v1/traces"' ]] ||
-  fail "the default sidecar egress is not the hosted OTLP/HTTP traces endpoint"
+render default-protocol-sidecar "$fixtures/sidecar-values.yaml" "${default_endpoints[@]}"
+[[ "$(sidecar_env "$tmp_dir/default-protocol-sidecar.yaml" OTLP_EGRESS_ENDPOINT)" == '"https://telemetry.traversal.com"' ]] ||
+  fail "the default sidecar egress is not the hosted ingest's base URL"
+for signal in metrics traces logs; do
+  name="OTLP_EGRESS_$(printf '%s' "$signal" | tr '[:lower:]' '[:upper:]')_ENDPOINT"
+  [[ "$(sidecar_env "$tmp_dir/default-protocol-sidecar.yaml" "$name")" == "\"https://telemetry.traversal.com/v1/$signal\"" ]] ||
+    fail "$name is not the hosted OTLP/HTTP endpoint"
+done
 
 render disabled "$fixtures/telemetry-disabled-values.yaml"
 assert_contains "$tmp_dir/disabled.yaml" 'name: TRAVERSAL_DISABLE_TELEMETRY'
@@ -270,15 +285,16 @@ actual=$(grep -Fc 'mountPath: /etc/traversal-tls/controller' "$tmp_dir/sidecar.y
 [[ "$actual" == 2 ]] || fail "sidecar: expected the controller TLS mount in both containers, got $actual"
 assert_render_fails non-boolean 'disableTelemetry must be a boolean' "${common[@]}" --set-string disableTelemetry=false
 assert_render_fails sidecar-no-tls 'otel.sidecar.enabled requires controllerTLS' -f "$fixtures/sidecar-values.yaml" --set controllerTLS.existingSecret=
-assert_render_fails divergent-sidecar 'requires a single OTLP egress host' -f "$fixtures/sidecar-values.yaml" --set otel.logsEndpoint=https://logs.example.invalid:4317
-# A path is refused on the logical endpoint, with or without otel.connectTo.
+assert_render_fails divergent-sidecar 'requires a single OTLP egress host' -f "$fixtures/sidecar-values.yaml" --set otel.logsEndpoint=https://logs.example.invalid/v1/logs
+# Over gRPC, a path is refused on the logical endpoint, with or without
+# otel.connectTo.
 assert_render_fails sidecar-grpc-path 'otel.logsEndpoint must be an https://host:port URL with no path' \
-  -f "$fixtures/sidecar-values.yaml" --set-string otel.logsEndpoint=https://telemetry.example.invalid:4317/v1/logs \
+  -f "$fixtures/sidecar-values.yaml" "${grpc[@]}" --set-string otel.logsEndpoint=https://telemetry.example.invalid:4317/v1/logs \
   --set-string otel.connectTo=gateway.example.invalid:443
-# OTLP/HTTP posts to the URL as given, so a host:port endpoint is refused in
-# both modes rather than posting to "/".
+# OTLP/HTTP posts to the URL as given, so an endpoint without a path is refused
+# in both modes rather than posting to "/".
 assert_render_fails sidecar-http-pathless 'otel.logsEndpoint needs a path' \
-  -f "$fixtures/sidecar-values.yaml" --set-string otel.protocol=http/json
+  -f "$fixtures/sidecar-values.yaml" --set-string otel.logsEndpoint=https://telemetry.example.invalid
 assert_render_fails direct-http-pathless 'otel.logsEndpoint needs a path' \
   "${common[@]}" --set-string otel.protocol=http/json --set-string otel.logsEndpoint=https://telemetry.example.invalid:4318
 # Values that set gRPC endpoints but rely on the chart's protocol, as gRPC

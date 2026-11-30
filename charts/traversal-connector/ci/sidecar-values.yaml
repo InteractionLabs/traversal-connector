@@ -8,10 +8,9 @@ controllerTLS:
 otel:
   sidecar:
     enabled: true
-  protocol: grpc
-  metricsEndpoint: https://telemetry.example.invalid:4317
-  tracesEndpoint: https://telemetry.example.invalid:4317
-  logsEndpoint: https://telemetry.example.invalid:4317
+  metricsEndpoint: https://telemetry.example.invalid/v1/metrics
+  tracesEndpoint: https://telemetry.example.invalid/v1/traces
+  logsEndpoint: https://telemetry.example.invalid/v1/logs
 
 # Synthetic capability trust: a throwaway P-256 public key that signs nothing.
 pipes:
