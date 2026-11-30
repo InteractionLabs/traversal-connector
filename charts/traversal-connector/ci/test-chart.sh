@@ -168,6 +168,16 @@ for case in grpc:https://telemetry.traversal.com:4317 http/protobuf:https://tele
 done
 assert_not_contains "$tmp_dir/direct-default.yaml" 'OTEL_EXPORTER_OTLP_PROTOCOL'
 
+# The chart's protocol is http/json: both modes export over OTLP/HTTP to the
+# hosted ingest's per-signal paths.
+render default-protocol "$fixtures/direct-export-values.yaml" "${default_endpoints[@]}"
+assert_contains "$tmp_dir/default-protocol.yaml" $'            - name: OTEL_EXPORTER_OTLP_PROTOCOL\n              value: "http/json"'
+assert_contains "$tmp_dir/default-protocol.yaml" $'            - name: OTEL_EXPORTER_OTLP_LOGS_ENDPOINT\n              value: "https://telemetry.traversal.com/v1/logs"'
+render default-protocol-sidecar "$fixtures/direct-export-values.yaml" "${default_endpoints[@]}" --set otel.sidecar.enabled=true
+assert_contains "$tmp_dir/default-protocol-sidecar.yaml" 'otelcol.exporter.otlphttp "telemetry" {'
+[[ "$(sidecar_env "$tmp_dir/default-protocol-sidecar.yaml" OTLP_EGRESS_TRACES_ENDPOINT)" == '"https://telemetry.traversal.com/v1/traces"' ]] ||
+  fail "the default sidecar egress is not the hosted OTLP/HTTP traces endpoint"
+
 render disabled "$fixtures/telemetry-disabled-values.yaml"
 assert_contains "$tmp_dir/disabled.yaml" 'name: TRAVERSAL_DISABLE_TELEMETRY'
 assert_contains "$tmp_dir/disabled.yaml" 'value: "true"'
@@ -271,6 +281,12 @@ assert_render_fails sidecar-http-pathless 'otel.logsEndpoint needs a path' \
   -f "$fixtures/sidecar-values.yaml" --set-string otel.protocol=http/json
 assert_render_fails direct-http-pathless 'otel.logsEndpoint needs a path' \
   "${common[@]}" --set-string otel.protocol=http/json --set-string otel.logsEndpoint=https://telemetry.example.invalid:4318
+# Values that set gRPC endpoints but rely on the chart's protocol, as gRPC
+# once was, are refused with the fix rather than posting to "/".
+assert_render_fails grpc-endpoints-default-protocol 'For a host:port endpoint, set otel.protocol to grpc' \
+  "${common[@]}" --set-string otel.metricsEndpoint=https://collector.example.invalid:4317 \
+  --set-string otel.tracesEndpoint=https://collector.example.invalid:4317 \
+  --set-string otel.logsEndpoint=https://collector.example.invalid:4317
 assert_render_fails invalid-endpoint 'must be an https:// URL' "${common[@]}" --set otel.logsEndpoint=not-a-url
 assert_render_fails insecure-endpoint 'must be an https:// URL' "${common[@]}" --set otel.logsEndpoint=http://telemetry.example.invalid:4317
 assert_render_fails missing-endpoint-host 'must be an https:// URL' "${common[@]}" --set-string otel.logsEndpoint=https://:4317

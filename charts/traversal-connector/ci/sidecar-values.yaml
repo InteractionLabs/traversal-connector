@@ -8,6 +8,7 @@ controllerTLS:
 otel:
   sidecar:
     enabled: true
+  protocol: grpc
   metricsEndpoint: https://telemetry.example.invalid:4317
   tracesEndpoint: https://telemetry.example.invalid:4317
   logsEndpoint: https://telemetry.example.invalid:4317

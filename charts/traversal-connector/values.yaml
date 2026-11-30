@@ -140,7 +140,8 @@ otel:
   serviceName: "traversal-connector"  # OTEL_SERVICE_NAME
   # grpc and http/protobuf export over OTLP/gRPC; http/json exports over
   # OTLP/HTTP, with protobuf bodies. The sidecar below egresses the same way.
-  protocol: "grpc"                    # OTEL_EXPORTER_OTLP_PROTOCOL: grpc | http/protobuf | http/json
+  # Endpoints set for gRPC (host:port, no path) need protocol: grpc.
+  protocol: "http/json"               # OTEL_EXPORTER_OTLP_PROTOCOL: grpc | http/protobuf | http/json
 
   # Optional curl --connect-to-style host:port override shared by logs, metrics,
   # and traces; all three logical endpoints must therefore be reachable through
