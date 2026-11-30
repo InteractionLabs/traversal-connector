@@ -1,2 +1,6 @@
+# CODEOWNERS: GitHub teams only, from the Software Ownership Map.
+# Last match wins: the default line comes first and the security line last.
+
 * @InteractionLabs/eng-platform-team
-/docs/security-directives/dependency-cooldowns.md @hgto @shilpa-traversal @mpetazzoni
+
+/docs/security-directives/dependency-cooldowns.md @InteractionLabs/security
