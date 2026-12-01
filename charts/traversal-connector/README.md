@@ -17,14 +17,27 @@ containers.
 By default the connector image is `image.repository:image.tag`, with the
 chart's `appVersion` used when `image.tag` is empty. To pin the image, set
 `image.digest` to `sha256:` followed by 64 lowercase hexadecimal characters.
-The connector then uses `image.repository@image.digest`. Supply the digest
-from the repository named in `image.repository`, without a tag or digest in
-the repository value itself. The chart checks the digest's format locally.
+The connector then uses `repository:tag@sha256:…`: the tag identifies the
+release and the digest selects what Kubernetes pulls. Set `image.repository`
+to a repository name with no scheme, tag, or digest; a registry port is
+allowed (for example, `registry.example.invalid:5000/team/connector`).
 
-Set `image.tag` to the pinned image's version if it differs from `appVersion`:
-the tag (or its `appVersion` fallback) still supplies telemetry's
-`SERVICE_VERSION`. An explicit release tag is still subject to the minimum
-version check below. The telemetry sidecar keeps its own image configuration.
+When changing the pinned release, update `image.digest` to the verified digest
+in that repository and set `image.tag` to the matching plain tag. If you leave
+`image.tag` empty, the chart's `appVersion` must match the image version. This
+tag also supplies telemetry's `SERVICE_VERSION`. Changing the tag alone still
+pulls the old digest. To resume tag-only pulls, set `image.digest: ""` in the
+effective values (or pass `--set-string image.digest=`). Omitting the key can
+retain a previous pin when reusing release values.
+
+Use a chart release that supports `image.digest`; older charts can ignore this
+setting and pull by tag. Verify the rendered image reference before applying
+the values. Pin a connector release compatible with the chart: the
+[mounted TLS files](#tls-failures-after-restarting-a-connector) require
+connector v0.10.3 or later.
+The chart validates the digest format and rejects explicitly configured older
+release tags, but cannot tell which version a digest contains. The telemetry
+sidecar keeps its own image configuration.
 
 ## Redaction configuration
 
