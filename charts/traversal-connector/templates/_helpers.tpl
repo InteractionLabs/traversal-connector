@@ -97,6 +97,19 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- default .Chart.AppVersion .Values.image.tag -}}
 {{- end -}}
 
+{{- define "traversal-connector.imageReference" -}}
+{{- $repository := .Values.image.repository | toString -}}
+{{- $digest := .Values.image.digest -}}
+{{- if and (ne $digest nil) (not (and (kindIs "string" $digest) (regexMatch `^(sha256:[0-9a-f]{64})?$` $digest))) -}}
+{{- fail "image.digest must be empty or a SHA-256 digest (sha256: followed by 64 lowercase hexadecimal characters)." -}}
+{{- end -}}
+{{- if $digest -}}
+{{- printf "%s@%s" $repository $digest -}}
+{{- else -}}
+{{- printf "%s:%s" $repository (include "traversal-connector.imageTag" .) -}}
+{{- end -}}
+{{- end -}}
+
 {{- /* Where the controllerTLS Secret (tls.crt, tls.key, optional ca.crt) is
        mounted, in both the connector and the telemetry sidecar. */}}
 {{- define "traversal-connector.controllerTLSDir" -}}

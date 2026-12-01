@@ -136,7 +136,7 @@ spec:
       {{- end }}
       containers:
         - name: connector
-          image: "{{ .Values.image.repository }}:{{ include "traversal-connector.imageTag" . }}"
+          image: {{ include "traversal-connector.imageReference" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           {{- with .Values.securityContext }}
           securityContext:

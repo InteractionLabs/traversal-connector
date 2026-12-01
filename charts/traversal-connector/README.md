@@ -12,6 +12,20 @@ The telemetry sidecar retains its own container security context. When
 overriding user or group IDs, keep the writable volumes accessible to both
 containers.
 
+## Connector image
+
+By default the connector image is `image.repository:image.tag`, with the
+chart's `appVersion` used when `image.tag` is empty. To pin the image, set
+`image.digest` to `sha256:` followed by 64 lowercase hexadecimal characters.
+The connector then uses `image.repository@image.digest`. Supply the digest
+from the repository named in `image.repository`, without a tag or digest in
+the repository value itself. The chart checks the digest's format locally.
+
+Set `image.tag` to the pinned image's version if it differs from `appVersion`:
+the tag (or its `appVersion` fallback) still supplies telemetry's
+`SERVICE_VERSION`. An explicit release tag is still subject to the minimum
+version check below. The telemetry sidecar keeps its own image configuration.
+
 ## Redaction configuration
 
 Enable OTA (`configUpdates.enabled: true`), a local source, both, or neither.
