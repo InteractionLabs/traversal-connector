@@ -117,19 +117,38 @@ repository=registry.example.invalid:5000/test/connector
 tag=v9.8.7
 image_overrides=(--set-string "image.repository=$repository" --set-string "image.tag=$tag"
   --set-string image.pullPolicy=Always --set-string 'image.pullSecrets[0].name=ci-pull')
-render pinned "$fixtures/sidecar-values.yaml" "${image_overrides[@]}" --set-string image.digest=
+printf 'image:\n  digest: "%s"\n' "$digest" > "$tmp_dir/pin-values.yaml"
+render pinned "$fixtures/sidecar-values.yaml" "${image_overrides[@]}" \
+  -f "$tmp_dir/pin-values.yaml" --set-string image.digest=
 assert_connector_image "$tmp_dir/pinned.yaml" "$repository:$tag"
 assert_contains "$tmp_dir/pinned.yaml" 'imagePullPolicy: Always'
 assert_contains "$tmp_dir/pinned.yaml" 'name: ci-pull'
 # Pinning must change only the connector image, including with pull overrides and sidecar enabled.
-awk -v tagged="          image: \"$repository:$tag\"" -v pinned="          image: \"$repository@$digest\"" \
+awk -v tagged="          image: \"$repository:$tag\"" -v pinned="          image: \"$repository:$tag@$digest\"" \
   '$0 == tagged { $0 = pinned } { print }' "$tmp_dir/pinned.yaml" > "$tmp_dir/pinned-expected.yaml"
-render pinned "$fixtures/sidecar-values.yaml" "${image_overrides[@]}" --set-string "image.digest=$digest"
-assert_connector_image "$tmp_dir/pinned.yaml" "$repository@$digest"
+render pinned "$fixtures/sidecar-values.yaml" "${image_overrides[@]}" -f "$tmp_dir/pin-values.yaml"
+assert_connector_image "$tmp_dir/pinned.yaml" "$repository:$tag@$digest"
 [[ "$(sidecar_env "$tmp_dir/pinned.yaml" SERVICE_VERSION)" == "\"$tag\"" ]] ||
   fail "SERVICE_VERSION must remain the explicit tag with a pinned image"
 diff -u "$tmp_dir/pinned-expected.yaml" "$tmp_dir/pinned.yaml" ||
   fail "pinning the connector image changed other fields"
+
+render pin-ipv6 "$fixtures/direct-export-values.yaml" --set-string 'image.repository=[2001:db8::1]:5000/test/connector' \
+  --set-string "image.digest=$digest"
+assert_connector_image "$tmp_dir/pin-ipv6.yaml" "[2001:db8::1]:5000/test/connector:dev@$digest"
+
+for invalid in '' "$repository:$tag" "$repository@$digest" "$repository:$tag@$digest" \
+  "https://$repository" 'registry.example.invalid:port/test/connector' 'registry.example.invalid:5000' \
+  'test//connector' 'test/Connector' " $repository" "$repository "; do
+  assert_render_fails invalid-image-repository 'image.repository must be an image repository name' \
+    -f "$fixtures/direct-export-values.yaml" --set-string "image.repository=$invalid" --set-string "image.digest=$digest"
+done
+assert_render_fails non-string-image-repository 'image.repository must be an image repository name' \
+  -f "$fixtures/direct-export-values.yaml" --set image.repository=true --set-string "image.digest=$digest"
+assert_render_fails invalid-pinned-tag 'must be a plain image tag when image.digest is set' \
+  -f "$fixtures/direct-export-values.yaml" --set-string "image.tag=$tag@$digest" --set-string "image.digest=$digest"
+render legacy-pin "$fixtures/direct-export-values.yaml" --set-string "image.tag=$tag@$digest"
+assert_connector_image "$tmp_dir/legacy-pin.yaml" "traversalext/traversal-connector:$tag@$digest"
 
 for invalid in "${digest#sha256:}" "${digest%?}" "${digest}0" "${digest%?}g" "${digest%?}F" \
   "sha512:${digest#sha256:}" "$repository@$digest" " $digest" "$digest " "$digest"$'\n'; do
@@ -223,7 +242,7 @@ helm template appversion "$appversion_dir" -f "$fixtures/direct-export-values.ya
 assert_connector_image "$tmp_dir/appversion.yaml" traversalext/traversal-connector:v0.0.0
 helm template appversion "$appversion_dir" -f "$fixtures/sidecar-values.yaml" \
   --set-string "image.digest=$digest" > "$tmp_dir/appversion-digest.yaml"
-assert_connector_image "$tmp_dir/appversion-digest.yaml" "traversalext/traversal-connector@$digest"
+assert_connector_image "$tmp_dir/appversion-digest.yaml" "traversalext/traversal-connector:v0.0.0@$digest"
 [[ "$(sidecar_env "$tmp_dir/appversion-digest.yaml" SERVICE_VERSION)" == '"v0.0.0"' ]] ||
   fail "SERVICE_VERSION must fall back to the chart appVersion with a pinned image"
 # A base64-encoded inline PEM reaches the Secret, and so both readers, decoded.
