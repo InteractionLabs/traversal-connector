@@ -20,6 +20,7 @@
 {{- end }}
 {{- $telemetryEnabled := not .Values.disableTelemetry -}}
 {{- $sidecarEnabled := include "traversal-connector.sidecarEnabled" . -}}
+{{- $otlpTransport := include "traversal-connector.otlpTransport" . -}}
 {{- $otlp := dict -}}
 {{- include "traversal-connector.validateConnectTo" (dict "name" "controllerConnectTo" "address" .Values.controllerConnectTo) -}}
 {{- include "traversal-connector.validateCapabilityTrust" . -}}
@@ -57,35 +58,56 @@
 {{- fail (printf "otel.%sEndpoint port must be from 1 to 65535." $key) }}
 {{- end }}
 {{- end }}
+{{- /* OTLP/HTTP posts to the URL as given, so a host:port endpoint (the gRPC
+       shape) posts to "/" and nothing arrives. */}}
+{{- if and (eq $otlpTransport "http") (not (regexMatch `^https://[^/]+/` $endpoint)) }}
+{{- fail (printf "otel.%sEndpoint needs a path, such as https://collector.example.com/v1/%s: otel.protocol http/json, or no value, exports over OTLP/HTTP, which posts to the URL as given. For a host:port endpoint, set otel.protocol to grpc." $key $key) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- $sidecarEgress := "" -}}
 {{- $sidecarAuthority := "" -}}
 {{- $sidecarServerName := "" -}}
+{{- $sidecarSignalEgress := dict -}}
 {{- if $sidecarEnabled }}
-{{- /* The sidecar forwards all three signals through a single OTLP exporter to
-       one egress endpoint. Reject a config that sets divergent per-signal
-       endpoints, which the sidecar cannot honor. */}}
-{{- if gt (len (values $otlp | uniq)) 1 }}
-{{- fail "otel.sidecar.enabled requires a single OTLP egress endpoint: otel.tracesEndpoint, otel.metricsEndpoint and otel.logsEndpoint must be identical." }}
+{{- /* The sidecar forwards all three signals through a single exporter, with one
+       authority and one TLS server name, so their endpoints must share a host
+       and port. */}}
+{{- $authorities := list -}}
+{{- range $endpoint := values $otlp }}
+{{- $authorities = append $authorities (include "traversal-connector.urlAuthority" $endpoint) -}}
 {{- end }}
-{{- $sidecarEgress = $otlp.traces | trimPrefix "https://" }}
+{{- if gt (len ($authorities | uniq)) 1 }}
+{{- fail "otel.sidecar.enabled requires a single OTLP egress host: otel.tracesEndpoint, otel.metricsEndpoint and otel.logsEndpoint must share one host and port." }}
+{{- end }}
+{{- $logicalAuthority := include "traversal-connector.urlAuthority" $otlp.traces -}}
+{{- $sidecarServerName = include "traversal-connector.authorityHostname" $logicalAuthority -}}
+{{- $dialAuthority := .Values.otel.connectTo | default $logicalAuthority -}}
+{{- if eq $otlpTransport "grpc" }}
+{{- /* An OTLP/gRPC dial target is a host:port. A path becomes part of the name
+       it resolves, so nothing exports and the failure is invisible by
+       construction. The connector's own gRPC exporter ignores the path, so only
+       the sidecar refuses it. */}}
+{{- range $key, $endpoint := $otlp }}
+{{- if regexMatch `^https://[^/]+/` $endpoint }}
+{{- fail (printf "otel.%sEndpoint must be an https://host:port URL with no path: with otel.sidecar.enabled, otel.protocol grpc and http/protobuf export over OTLP/gRPC, which names the signal in the request. For a path-bearing endpoint, set otel.protocol to http/json." $key) }}
+{{- end }}
+{{- end }}
+{{- $sidecarEgress = $dialAuthority -}}
 {{- /* The :authority is the bare host, as the TLS server name is: grpc-go
        refuses to start an exporter whose authority and transport-credentials
        server name differ, and the port alone makes them differ, so the
        sidecar exported nothing (alloy v1.18.0, since 0.8.7). */}}
-{{- $sidecarServerName = include "traversal-connector.authorityHostname" (include "traversal-connector.urlAuthority" $otlp.traces) -}}
 {{- $sidecarAuthority = $sidecarServerName -}}
-{{- if .Values.otel.connectTo }}
-{{- $sidecarEgress = .Values.otel.connectTo -}}
+{{- else }}
+{{- /* OTLP/HTTP takes a URL per signal, each the logical endpoint's path on the
+       dial authority. The Host header keeps the logical authority, port
+       included, as the connector's own HTTP exporter sends it. */}}
+{{- $sidecarEgress = printf "https://%s" $dialAuthority -}}
+{{- $sidecarAuthority = $logicalAuthority -}}
+{{- range $signal, $endpoint := $otlp }}
+{{- $_ := set $sidecarSignalEgress $signal (printf "https://%s%s" $dialAuthority (regexReplaceAll `^https://[^/]+` $endpoint "")) -}}
 {{- end }}
-{{- /* The sidecar's exporter is OTLP/gRPC, whose dial target is a host:port. A
-       path-bearing endpoint — the shape otel.protocol http/* asks for — becomes
-       part of the name it tries to resolve, so nothing exports and the failure is
-       invisible by construction. Only the endpoint defaults follow the sidecar's
-       transport; an explicit value has to be given in the right shape. */}}
-{{- if contains "/" $sidecarEgress }}
-{{- fail (printf "otel.sidecar.enabled requires a gRPC OTLP egress endpoint with no path, but the configured endpoint resolves to %q. Set otel.{metrics,traces,logs}Endpoint to an https://host:port URL (the sidecar's egress is gRPC regardless of otel.protocol), or set otel.sidecar.enabled=false to export over HTTP directly." $sidecarEgress) }}
 {{- end }}
 {{- /* The sidecar egresses over the connector's controllerTLS mTLS identity and
        has no other credentials; without it the exporter falls back to a
@@ -346,15 +368,20 @@ spec:
             - --disable-reporting
             - /etc/telemetry-sidecar/config.alloy
           env:
-            {{- /* gRPC OTLP exporter takes a bare host:port; TLS comes from the client cert/CA below, so any URL scheme is stripped. */}}
+            {{- /* The gRPC exporter dials a bare host:port, its TLS coming from the client cert/CA below. The
+                   OTLP/HTTP exporter requires a base URL, which the per-signal URLs override. */}}
             - name: OTLP_EGRESS_ENDPOINT
               value: {{ $sidecarEgress | quote }}
             - name: OTLP_EGRESS_AUTHORITY
               value: {{ $sidecarAuthority | quote }}
             - name: OTLP_EGRESS_SERVER_NAME
               value: {{ $sidecarServerName | quote }}
+            {{- range $signal, $endpoint := $sidecarSignalEgress }}
+            - name: {{ printf "OTLP_EGRESS_%s_ENDPOINT" (upper $signal) }}
+              value: {{ $endpoint | quote }}
+            {{- end }}
             {{- /* With the sidecar enabled, remote egress moves from the connector to Alloy, so the
-                   forward proxy must move with it. Alloy's gRPC exporter honors HTTPS_PROXY; exclude
+                   forward proxy must move with it. Alloy's exporters honor HTTPS_PROXY; exclude
                    loopback so the connector's in-pod OTLP is never routed through it. */}}
             {{- with .Values.proxyURL }}
             - name: HTTPS_PROXY
