@@ -18,16 +18,17 @@ func TestLoadRedactionSource(t *testing.T) {
 		{name: "remote", ota: "true", wantInterval: 10 * time.Second},
 		// Both: OTA first, the file as its fallback (startRedaction).
 		{name: "both", file: "/rules.toml", ota: "true", wantInterval: 10 * time.Second},
-		{name: "zero interval", file: "/rules.toml", interval: "0s", wantErr: "REDACTION_RELOAD_INTERVAL"},
-		{name: "negative interval", file: "/rules.toml", interval: "-1s", wantErr: "REDACTION_RELOAD_INTERVAL"},
-		{name: "malformed interval", file: "/rules.toml", interval: "typo", wantErr: "REDACTION_RELOAD_INTERVAL"},
+		// An invalid interval runs the default (TestLoad_InvalidValuesRunDefault).
+		{name: "zero interval", file: "/rules.toml", interval: "0s", wantInterval: 10 * time.Second},
+		{name: "negative interval", file: "/rules.toml", interval: "-1s", wantInterval: 10 * time.Second},
+		{name: "malformed interval", file: "/rules.toml", interval: "typo", wantInterval: 10 * time.Second},
 		{name: "invalid OTA flag", file: "/rules.toml", ota: "typo", wantErr: "TRAVERSAL_CONFIG_ENABLED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("ENV_LEVEL", "development")
 			t.Setenv("ENV_NAME", "test")
 			t.Setenv("TRAVERSAL_CONTROLLER_URL", "http://localhost:9080")
-			// Local files do not require a canonical UUID or valid OTA polling interval.
+			// Local files do not require a canonical UUID.
 			id := "connector-1"
 			if tc.ota == "true" {
 				id = configConnectorID
@@ -38,9 +39,6 @@ func TestLoadRedactionSource(t *testing.T) {
 			t.Setenv("TRAVERSAL_CONFIG_ENABLED", tc.ota)
 			t.Setenv("TRAVERSAL_CONFIG_ENDPOINT", "")
 			t.Setenv("TRAVERSAL_CONFIG_REFRESH_INTERVAL", "30s")
-			if tc.file != "" && tc.ota != "true" {
-				t.Setenv("TRAVERSAL_CONFIG_REFRESH_INTERVAL", "-1s")
-			}
 			cfg, err := Load()
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
@@ -51,20 +49,16 @@ func TestLoadRedactionSource(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.ConfigEnabled != (tc.ota == "true") ||
-				cfg.RedactionReloadInterval != tc.wantInterval {
+			if cfg.Static.ConfigEnabled != (tc.ota == "true") ||
+				cfg.Static.RedactionReloadInterval != tc.wantInterval {
 				t.Fatalf(
 					"unexpected source settings: OTA=%v interval=%v",
-					cfg.ConfigEnabled,
-					cfg.RedactionReloadInterval,
+					cfg.Static.ConfigEnabled,
+					cfg.Static.RedactionReloadInterval,
 				)
 			}
-			if tc.file == "" {
-				if cfg.RedactionRulesFile != nil {
-					t.Fatal("local file unexpectedly enabled")
-				}
-			} else if cfg.RedactionRulesFile == nil || *cfg.RedactionRulesFile != tc.file {
-				t.Fatal("local file not configured")
+			if cfg.Static.RedactionRulesFile != tc.file {
+				t.Fatalf("local file %q, want %q", cfg.Static.RedactionRulesFile, tc.file)
 			}
 		})
 	}

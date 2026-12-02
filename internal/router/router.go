@@ -24,7 +24,7 @@ type Tunnels interface {
 
 // NewRouter creates a gin HTTP engine for the traversal connector with health and
 // readiness endpoints. Readiness is the tunnels'.
-func NewRouter(cfg config.Config, tunnels Tunnels) *gin.Engine {
+func NewRouter(cfg config.Static, tunnels Tunnels) *gin.Engine {
 	if cfg.EnvLevel.IsDev() {
 		gin.SetMode(gin.DebugMode)
 	} else {

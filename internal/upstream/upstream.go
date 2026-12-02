@@ -47,12 +47,15 @@ type Client struct {
 	// upgrades, which Go's transport keeps on HTTP/1 only for WebSocket.
 	auto, h2c, http1 *http.Transport
 	redactor         *redact.Redactor
+	// runtime is the current live settings. Forward reads them once per
+	// request, into the four limits below.
+	runtime func() *config.Runtime
 	// maxRequest bounds a request body as it streams (0: no limit). maxBody
 	// and maxDecoded bound a buffered response on the wire and decoded, and
 	// are always finite; bufferFor bounds how long it may take to end.
 	maxRequest, maxBody, maxDecoded int64
 	bufferFor                       time.Duration
-	// streamCap is config.Config.UncoveredStreamMaxLifetime.
+	// streamCap is config.Runtime.UncoveredStreamMaxLifetime.
 	streamCap time.Duration
 	// redactions holds a slot for each covered response buffered at once,
 	// across the connector: each may hold maxBody and maxDecoded in memory.
@@ -61,8 +64,10 @@ type Client struct {
 	metrics    *metrics
 }
 
+// New is a Client with cfg's settings: the static ones fixed now, the live
+// ones read as each request starts.
 func New(cfg *config.Config, r *redact.Redactor, dial Dialer) (*Client, error) {
-	tlsCfg, err := trust(cfg)
+	tlsCfg, err := trust(cfg.Static)
 	if err != nil {
 		return nil, err
 	}
@@ -70,54 +75,41 @@ func New(cfg *config.Config, r *redact.Redactor, dial Dialer) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	timeout := cfg.RequestTimeout
-	if timeout <= 0 {
-		// A timeout of none would make every buffered response time out at once.
-		timeout = config.DefaultRequestTimeout
-	}
+	timeout := cfg.Static.RequestTimeout
 	var auto, h2c, http1 http.Protocols
 	auto.SetHTTP1(true)
 	auto.SetHTTP2(true)
 	h2c.SetUnencryptedHTTP2(true)
 	http1.SetHTTP1(true)
-	return &Client{
+	c := &Client{
 		auto:       transport(tlsCfg, dial, auto, timeout),
 		h2c:        transport(tlsCfg, dial, h2c, timeout),
 		http1:      transport(tlsCfg, dial, http1, timeout),
 		redactor:   r,
-		maxRequest: cfg.MaxRequestBodySizeMB * bytesPerMB,
-		maxBody:    finite(cfg.MaxResponseBodySizeMB, config.DefaultBodySizeMB),
-		maxDecoded: finite(cfg.MaxDecodedResponseBodySizeMB, config.DefaultDecodedBodySizeMB),
+		runtime:    cfg.Runtime,
 		bufferFor:  timeout,
-		streamCap:  cfg.UncoveredStreamMaxLifetime,
-		redactions: make(chan struct{}, positive(cfg.MaxConcurrentRedactions,
-			config.DefaultMaxConcurrentRedactions)),
-		tracer:  otel.Tracer(InstrumentationName),
-		metrics: m,
-	}, nil
+		redactions: make(chan struct{}, cfg.Static.MaxConcurrentRedactions),
+		tracer:     otel.Tracer(InstrumentationName),
+		metrics:    m,
+	}
+	return c.limited(), nil
 }
 
-// finite is limitMB in bytes, or defaultMB's when limitMB is none (0 or
-// less): a buffered response is held whole in memory, so its limit cannot be
-// none.
-func finite(limitMB, defaultMB int64) int64 {
-	if limitMB > 0 {
-		return limitMB * bytesPerMB
-	}
-	return defaultMB * bytesPerMB
-}
-
-// positive is n, or def when n is none (0 or less).
-func positive(n, def int64) int64 {
-	if n > 0 {
-		return n
-	}
-	return def
+// limited is a copy of c with the limits in the current live settings, so
+// one request uses the same limits from start to end.
+func (c *Client) limited() *Client {
+	rt := c.runtime()
+	l := *c
+	l.maxRequest = rt.MaxRequestBodySizeMB * bytesPerMB
+	l.maxBody = rt.MaxResponseBodySizeMB * bytesPerMB
+	l.maxDecoded = rt.MaxDecodedResponseBodySizeMB * bytesPerMB
+	l.streamCap = rt.UncoveredStreamMaxLifetime
+	return &l
 }
 
 // trust is the customer's: UPSTREAM_TLS_VERIFY, and UPSTREAM_TLS_CA_BASE64 or
 // UPSTREAM_TLS_CA_FILE beside the system roots.
-func trust(cfg *config.Config) (*tls.Config, error) {
+func trust(cfg config.Static) (*tls.Config, error) {
 	tlsCfg := &tls.Config{
 		MinVersion:         tls.VersionTLS12,
 		InsecureSkipVerify: !cfg.UpstreamTLSVerify, //nolint:gosec // opt-in
@@ -165,6 +157,7 @@ func transport(
 // not be redacted (gRPC, an upgrade) is refused before it is sent, so it has
 // no effect upstream.
 func (c *Client) Forward(w http.ResponseWriter, r *http.Request, target *url.URL) {
+	c = c.limited()
 	host := target.Hostname()
 	ctx, span := c.tracer.Start(r.Context(), telemetry.SpanUpstreamHTTP,
 		trace.WithAttributes(attribute.String(connector.AttrTargetHost, target.Host),

@@ -4,6 +4,8 @@ import (
 	"math"
 	"runtime/debug"
 	"testing"
+
+	"github.com/InteractionLabs/traversal-connector/internal/config"
 )
 
 // TestMemoryLimit: the soft memory limit is 90% of the container's limit,
@@ -22,11 +24,9 @@ func TestMemoryLimit(t *testing.T) {
 		{"GOMEMLIMIT wins", "4294967296", "1GiB", unset},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("TRAVERSAL_MEMORY_LIMIT_BYTES", c.bytes)
-			t.Setenv("GOMEMLIMIT", c.gomemlimit)
 			previous := debug.SetMemoryLimit(unset)
 			t.Cleanup(func() { debug.SetMemoryLimit(previous) })
-			setMemoryLimit()
+			setMemoryLimit(config.Static{MemoryLimitBytes: c.bytes, GoMemLimit: c.gomemlimit})
 			if got := debug.SetMemoryLimit(-1); got != c.want {
 				t.Errorf("memory limit %d, want %d", got, c.want)
 			}

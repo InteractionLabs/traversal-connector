@@ -138,8 +138,11 @@ func TestCustomerCA(t *testing.T) {
 		status int
 	}{"customer CA": {&caPEM, 200}, "system roots only": {nil, 502}} {
 		t.Run(name, func(t *testing.T) {
-			h := newHarness(t, &config.Config{UpstreamTLSVerify: true, UpstreamTLSCA: c.ca,
-				RequestTimeout: 5 * time.Second}, nil, srv.Listener.Addr().String())
+			h := newHarness(t, testConfig(func(s *config.Static, r *config.Runtime) {
+				s.UpstreamTLSVerify = true
+				s.UpstreamTLSCA = c.ca
+				s.RequestTimeout = 5 * time.Second
+			}), nil, srv.Listener.Addr().String())
 			resp, err := h.client("api.internal:443", false).Get("https://api.internal/")
 			if err != nil {
 				t.Fatal(err)
@@ -197,7 +200,10 @@ func TestUploadStreamed(t *testing.T) {
 		got <- n + m
 	}))
 	t.Cleanup(srv.Close)
-	h := newHarness(t, &config.Config{RequestTimeout: 5 * time.Second, MaxRequestBodySizeMB: 1},
+	h := newHarness(t, testConfig(func(s *config.Static, r *config.Runtime) {
+		s.RequestTimeout = 5 * time.Second
+		r.MaxRequestBodySizeMB = 1
+	}),
 		nil, srv.Listener.Addr().String())
 	client := h.client("upload.internal:80", false)
 	upload := func(size int, hold bool) int64 {
@@ -260,8 +266,11 @@ func TestRedaction(t *testing.T) {
 		Hosts: []string{`covered\.internal`}}}}); err != nil {
 		t.Fatal(err)
 	}
-	h := newHarness(t, &config.Config{RequestTimeout: 500 * time.Millisecond,
-		MaxResponseBodySizeMB: 1, MaxDecodedResponseBodySizeMB: 4}, r, srv.Listener.Addr().String())
+	h := newHarness(t, testConfig(func(s *config.Static, r *config.Runtime) {
+		s.RequestTimeout = 500 * time.Millisecond
+		r.MaxResponseBodySizeMB = 1
+		r.MaxDecodedResponseBodySizeMB = 4
+	}), r, srv.Listener.Addr().String())
 	client := h.client("covered.internal:80", false)
 	for _, c := range []struct {
 		path, contentType string
@@ -418,8 +427,12 @@ func TestBodyLimits(t *testing.T) {
 		Type: "regex", Pattern: `[a-z]+@[a-z.]+`, Hosts: []string{`covered\.internal`}}}}); err != nil {
 		t.Fatal(err)
 	}
-	h := newHarness(t, &config.Config{RequestTimeout: 5 * time.Second, MaxRequestBodySizeMB: 1,
-		MaxResponseBodySizeMB: 1, MaxDecodedResponseBodySizeMB: 1}, r, srv.Listener.Addr().String())
+	h := newHarness(t, testConfig(func(s *config.Static, r *config.Runtime) {
+		s.RequestTimeout = 5 * time.Second
+		r.MaxRequestBodySizeMB = 1
+		r.MaxResponseBodySizeMB = 1
+		r.MaxDecodedResponseBodySizeMB = 1
+	}), r, srv.Listener.Addr().String())
 	for _, c := range []struct {
 		name, method, path string
 		body               string
@@ -502,8 +515,12 @@ func TestUncoveredStreamCap(t *testing.T) {
 		return r
 	}
 	cfg := func() *config.Config {
-		return &config.Config{RequestTimeout: 5 * time.Second, MaxResponseBodySizeMB: 1,
-			MaxDecodedResponseBodySizeMB: 4, UncoveredStreamMaxLifetime: capped}
+		return testConfig(func(s *config.Static, r *config.Runtime) {
+			s.RequestTimeout = 5 * time.Second
+			r.MaxResponseBodySizeMB = 1
+			r.MaxDecodedResponseBodySizeMB = 4
+			r.UncoveredStreamMaxLifetime = capped
+		})
 	}
 
 	t.Run("event stream", func(t *testing.T) {

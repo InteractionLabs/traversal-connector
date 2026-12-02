@@ -36,7 +36,7 @@ const connectivityTestTimeout = 10 * time.Second
 //
 // Only the insecure direct-TLS test is fatal (returns error). All other
 // failures are logged as warnings so the service can still attempt to start.
-func CheckConnectivity(cfg *config.Config) error {
+func CheckConnectivity(cfg config.Static) error {
 	addr, err := extractHostPort(cfg.TraversalControllerURL)
 	if err != nil {
 		return fmt.Errorf(
@@ -60,12 +60,12 @@ func CheckConnectivity(cfg *config.Config) error {
 
 	// --- proxy ---
 	var egressProxyURL *url.URL
-	if cfg.EgressProxyURL != nil {
-		egressProxyURL, err = url.Parse(*cfg.EgressProxyURL)
+	if cfg.EgressProxyURL != "" {
+		egressProxyURL, err = url.Parse(cfg.EgressProxyURL)
 		if err != nil {
 			slog.Error(
 				"connectivity test: invalid EGRESS_PROXY_URL, skipping proxy tests",
-				"egress_proxy_url", *cfg.EgressProxyURL,
+				"egress_proxy_url", cfg.EgressProxyURL,
 				"error", err,
 			)
 			egressProxyURL = nil
@@ -148,7 +148,7 @@ func CheckConnectivity(cfg *config.Config) error {
 
 // loadTLSMaterial loads client certs and CA pool from config.
 func loadTLSMaterial(
-	cfg *config.Config,
+	cfg config.Static,
 ) ([]tls.Certificate, *x509.CertPool, error) {
 	var clientCerts []tls.Certificate
 	if cfg.TLSCert != nil && cfg.TLSKey != nil {
