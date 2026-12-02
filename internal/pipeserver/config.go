@@ -118,11 +118,13 @@ func newPolicy(s config.Static) (upstream.Dialer, error) {
 	}
 	// A proxy from HTTPS_PROXY or HTTP_PROXY resolves by default, as in #67.
 	resolves := direct != nil
-	if v := s.PipesEgressProxyResolves; v != "" {
-		if resolves, err = strconv.ParseBool(v); err != nil {
-			return nil, fmt.Errorf(
-				"TRAVERSAL_PIPES_EGRESS_PROXY_RESOLVES: must be true or false, got %q", v)
-		}
+	switch v := s.PipesEgressProxyResolves; v {
+	case "":
+	case "true", "false":
+		resolves = v == "true"
+	default:
+		return nil, fmt.Errorf(
+			"TRAVERSAL_PIPES_EGRESS_PROXY_RESOLVES: must be true or false, got %q", v)
 	}
 	cfg := dialpolicy.Config{
 		Proxy:          proxy,
