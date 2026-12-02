@@ -95,20 +95,6 @@ func defaults() (Static, Runtime) {
 	}
 }
 
-// TestDefaults: Defaults is Load's defaults, with the required settings
-// empty.
-func TestDefaults(t *testing.T) {
-	wantStatic, wantRuntime := defaults()
-	wantStatic.ConnectorID, wantStatic.TraversalControllerURL, wantStatic.EnvName = "", "", ""
-	gotStatic, gotRuntime := Defaults()
-	if diff := cmp.Diff(wantStatic, gotStatic); diff != "" {
-		t.Errorf("Defaults() Static mismatch (-want +got):\n%s", diff)
-	}
-	if diff := cmp.Diff(wantRuntime, gotRuntime); diff != "" {
-		t.Errorf("Defaults() Runtime mismatch (-want +got):\n%s", diff)
-	}
-}
-
 // setEnv is clearEnv, then minimalEnv with vars, until the test ends.
 func setEnv(t *testing.T, vars map[string]string) {
 	t.Helper()
@@ -395,11 +381,14 @@ func TestLoad_InvalidValuesRunDefault(t *testing.T) {
 			ignored, _ := fill(func(name string) string {
 				return map[string]string{c.env: c.value}[name]
 			}, &s, &r)
-			if len(ignored) != 1 || !strings.HasPrefix(ignored[0].Error(), c.env+" ("+c.key+"): ") ||
+			if len(ignored) != 1 ||
+				!strings.HasPrefix(ignored[0].Error(), c.env+" ("+c.key+"): ") ||
 				!strings.Contains(ignored[0].Error(), c.value) {
 				t.Fatalf("fill ignored %v, want %q refused", ignored, c.value)
 			}
-			wantStatic, wantRuntime := Defaults()
+			var wantStatic Static
+			var wantRuntime Runtime
+			_, _ = fill(func(string) string { return "" }, &wantStatic, &wantRuntime)
 			if diff := cmp.Diff(wantStatic, s); diff != "" {
 				t.Errorf("Static is not the defaults (-want +got):\n%s", diff)
 			}

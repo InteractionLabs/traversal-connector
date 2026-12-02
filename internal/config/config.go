@@ -25,15 +25,6 @@ func New(s Static, r Runtime) *Config {
 	return c
 }
 
-// Defaults is every setting at its default, with required ones left empty.
-// It is for tests that build a Config with New; the connector uses Load.
-func Defaults() (Static, Runtime) {
-	var s Static
-	var r Runtime
-	_, _ = fill(func(string) string { return "" }, &s, &r) // only required ones fail
-	return s, r
-}
-
 // Runtime is the current live settings. Read it once at the start of a pipe
 // or request and use that snapshot until it ends. Never keep it longer, and
 // never modify it: a new value replaces the whole snapshot.

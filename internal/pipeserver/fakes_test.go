@@ -27,6 +27,7 @@ import (
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe/rawpipetest"
 	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/configtest"
 	"github.com/InteractionLabs/traversal-connector/internal/redact"
 	"github.com/InteractionLabs/traversal-connector/internal/upstream"
 )
@@ -50,17 +51,10 @@ type harness struct {
 	dest string
 }
 
-// testConfig is the default settings, as edit changes them.
-func testConfig(edit func(*config.Static, *config.Runtime)) *config.Config {
-	s, r := config.Defaults()
-	edit(&s, &r)
-	return config.New(s, r)
-}
-
 func newHarness(t *testing.T, cfg *config.Config, r *redact.Redactor, dest string) *harness {
 	t.Helper()
 	if cfg == nil {
-		cfg = testConfig(func(s *config.Static, r *config.Runtime) {
+		cfg = configtest.New(func(s *config.Static, r *config.Runtime) {
 			s.UpstreamTLSVerify = true
 			s.RequestTimeout = 5 * time.Second
 			r.MaxResponseBodySizeMB = 1

@@ -19,6 +19,7 @@ import (
 	"github.com/InteractionLabs/traversal-connector/connector-lib/halfconn"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe"
 	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/configtest"
 	"github.com/InteractionLabs/traversal-connector/internal/redact"
 	"github.com/InteractionLabs/traversal-connector/internal/telemetry"
 )
@@ -38,7 +39,7 @@ func TestRefusalReasons(t *testing.T) {
 		t.Fatal(err)
 	}
 	client, err := New(
-		testConfig(func(s *config.Static, r *config.Runtime) {
+		configtest.New(func(s *config.Static, r *config.Runtime) {
 			s.RequestTimeout = 50 * time.Millisecond
 			r.MaxResponseBodySizeMB = 1
 			r.MaxDecodedResponseBodySizeMB = 1
@@ -120,7 +121,7 @@ func TestRedactionConcurrency(t *testing.T) {
 		t.Fatal(err)
 	}
 	const timeout = 200 * time.Millisecond
-	client, err := New(testConfig(func(s *config.Static, r *config.Runtime) {
+	client, err := New(configtest.New(func(s *config.Static, r *config.Runtime) {
 		s.RequestTimeout = timeout
 		s.MaxConcurrentRedactions = 1
 	}),
@@ -201,7 +202,7 @@ func TestResponseHeaderTimeout(t *testing.T) {
 		return c.(*net.TCPConn), srv.Listener.Addr().String(), nil //nolint:forcetypeassert // tcp
 	}
 	const timeout = 100 * time.Millisecond
-	client, err := New(testConfig(func(s *config.Static, r *config.Runtime) {
+	client, err := New(configtest.New(func(s *config.Static, r *config.Runtime) {
 		s.RequestTimeout = timeout
 	}), redact.NewRedactor(), dial)
 	if err != nil {

@@ -70,8 +70,6 @@ func (f field) local(getenv func(string) string) string {
 	return ""
 }
 
-func (f field) overridable() bool { return f.tag.Get("ota") == "override" }
-
 // set parses raw into the field; empty is the zero value.
 func (f field) set(raw string) error {
 	v := f.value

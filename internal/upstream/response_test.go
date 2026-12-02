@@ -32,6 +32,7 @@ import (
 	"github.com/InteractionLabs/traversal-connector/connector-lib/halfconn"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe"
 	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/configtest"
 	"github.com/InteractionLabs/traversal-connector/internal/redact"
 	"github.com/InteractionLabs/traversal-connector/internal/telemetry"
 )
@@ -57,15 +58,8 @@ func structuredEmailRule(fields ...string) redact.Rule {
 		Hosts: []string{`api\.internal`}}
 }
 
-// testConfig is the default settings, as edit changes them.
-func testConfig(edit func(*config.Static, *config.Runtime)) *config.Config {
-	s, r := config.Defaults()
-	edit(&s, &r)
-	return config.New(s, r)
-}
-
 func responseTestConfig() *config.Config {
-	return testConfig(func(s *config.Static, r *config.Runtime) {
+	return configtest.New(func(s *config.Static, r *config.Runtime) {
 		s.RequestTimeout = 5 * time.Second
 		r.MaxRequestBodySizeMB = 32
 		r.MaxResponseBodySizeMB = 32
@@ -386,7 +380,12 @@ func TestRefusedResponses(t *testing.T) {
 			if c.decodedMB > 0 {
 				rt.MaxDecodedResponseBodySizeMB = c.decodedMB
 			}
-			cl := clientFor(t, config.New(cfg.Static, rt), serving(c.status, c.body, c.headers...), emailRule())
+			cl := clientFor(
+				t,
+				config.New(cfg.Static, rt),
+				serving(c.status, c.body, c.headers...),
+				emailRule(),
+			)
 			resp := forward(t, cl, http.MethodGet, covered, acceptEncoding("gzip"))
 			refused(t, resp.Code, resp.Header(), resp.Body.Bytes())
 			if n := counted(t, reader, telemetry.MetricResponseRefusalsTotal, attrRefusalReason,
