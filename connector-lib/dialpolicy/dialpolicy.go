@@ -31,7 +31,9 @@ var forbiddenPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("127.0.0.0/8"),
 	netip.MustParsePrefix("169.254.0.0/16"), // link-local and most metadata services
-	netip.MustParsePrefix("224.0.0.0/3"),    // multicast and reserved
+	netip.MustParsePrefix("224.0.0.0/4"),    // multicast
+	// 240.0.0.0/4 stays dialable: some networks use it as private space.
+	netip.MustParsePrefix("255.255.255.255/32"), // limited broadcast
 	netip.MustParsePrefix("100.100.100.200/32"),
 	netip.MustParsePrefix("168.63.129.16/32"),
 	netip.MustParsePrefix("::/96"),
