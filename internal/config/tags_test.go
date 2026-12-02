@@ -33,7 +33,7 @@ func TestSettingsTable(t *testing.T) {
 			}
 			envs[name] = true
 		}
-		if f.live && !f.overridable() {
+		if f.live && f.tag.Get("ota") != "override" {
 			t.Errorf("%s: a Runtime setting must be overridable", key)
 		}
 		if err := f.set(f.tag.Get("default")); err != nil {
