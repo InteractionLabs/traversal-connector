@@ -57,9 +57,20 @@ func structuredEmailRule(fields ...string) redact.Rule {
 		Hosts: []string{`api\.internal`}}
 }
 
+// testConfig is the default settings, as edit changes them.
+func testConfig(edit func(*config.Static, *config.Runtime)) *config.Config {
+	s, r := config.Defaults()
+	edit(&s, &r)
+	return config.New(s, r)
+}
+
 func responseTestConfig() *config.Config {
-	return &config.Config{RequestTimeout: 5 * time.Second, MaxRequestBodySizeMB: 32,
-		MaxResponseBodySizeMB: 32, MaxDecodedResponseBodySizeMB: 256}
+	return testConfig(func(s *config.Static, r *config.Runtime) {
+		s.RequestTimeout = 5 * time.Second
+		r.MaxRequestBodySizeMB = 32
+		r.MaxResponseBodySizeMB = 32
+		r.MaxDecodedResponseBodySizeMB = 256
+	})
 }
 
 func newRedactor(t *testing.T, rules ...redact.Rule) *redact.Redactor {
@@ -368,13 +379,14 @@ func TestRefusedResponses(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			reader := captureMetrics(t)
 			cfg := responseTestConfig()
+			rt := *cfg.Runtime()
 			if c.wireMB > 0 {
-				cfg.MaxResponseBodySizeMB = c.wireMB
+				rt.MaxResponseBodySizeMB = c.wireMB
 			}
 			if c.decodedMB > 0 {
-				cfg.MaxDecodedResponseBodySizeMB = c.decodedMB
+				rt.MaxDecodedResponseBodySizeMB = c.decodedMB
 			}
-			cl := clientFor(t, cfg, serving(c.status, c.body, c.headers...), emailRule())
+			cl := clientFor(t, config.New(cfg.Static, rt), serving(c.status, c.body, c.headers...), emailRule())
 			resp := forward(t, cl, http.MethodGet, covered, acceptEncoding("gzip"))
 			refused(t, resp.Code, resp.Header(), resp.Body.Bytes())
 			if n := counted(t, reader, telemetry.MetricResponseRefusalsTotal, attrRefusalReason,
@@ -415,7 +427,7 @@ func TestSwitchingProtocolsRefused(t *testing.T) {
 func TestCoveredUpgradeRefused(t *testing.T) {
 	var reached atomic.Bool
 	cfg := responseTestConfig()
-	cfg.RequestTimeout = 500 * time.Millisecond
+	cfg.Static.RequestTimeout = 500 * time.Millisecond
 	c := clientFor(t, cfg, func(w http.ResponseWriter, _ *http.Request) {
 		reached.Store(true)
 		conn, rw, err := http.NewResponseController(w).Hijack()

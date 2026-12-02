@@ -25,7 +25,7 @@ const (
 // newTransport returns the HTTP transport for the controller connection.
 // URL scheme decides TLS vs h2c. config.Load enforces certs-required for
 // https://. An error here indicates the Config was not validated by Load.
-func newTransport(cfg *config.Config) (http.RoundTripper, error) {
+func newTransport(cfg config.Static) (http.RoundTripper, error) {
 	controllerURL, err := url.Parse(cfg.TraversalControllerURL)
 	if err != nil {
 		return nil, fmt.Errorf(
@@ -48,14 +48,14 @@ func newTransport(cfg *config.Config) (http.RoundTripper, error) {
 	}
 
 	slog.Info("transport selected",
-		"scheme", "https", "mtls", true, "proxy", cfg.EgressProxyURL != nil)
+		"scheme", "https", "mtls", true, "proxy", cfg.EgressProxyURL != "")
 	return newTLSTransport(cfg)
 }
 
 // newTLSTransport builds the TLS transport for an https:// controller URL.
 // mTLS is required: TLSCert and TLSKey must be non-nil and parseable. Both
 // are validated by config.Load; an error here indicates Load was bypassed.
-func newTLSTransport(cfg *config.Config) (http.RoundTripper, error) {
+func newTLSTransport(cfg config.Static) (http.RoundTripper, error) {
 	tlsConfig, err := config.BuildClientTLSConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -73,9 +73,9 @@ func newTLSTransport(cfg *config.Config) (http.RoundTripper, error) {
 	// SNI or the certificate identity being verified.
 	tlsConfig.ServerName = controllerURL.Hostname()
 	var egressProxyURL *url.URL
-	if cfg.EgressProxyURL != nil {
+	if cfg.EgressProxyURL != "" {
 		var perr error
-		egressProxyURL, perr = url.Parse(*cfg.EgressProxyURL)
+		egressProxyURL, perr = url.Parse(cfg.EgressProxyURL)
 		if perr != nil {
 			slog.Error("invalid EGRESS_PROXY_URL, proceeding with direct TLS connection")
 			egressProxyURL = nil

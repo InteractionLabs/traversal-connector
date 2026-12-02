@@ -17,7 +17,7 @@ func TestConfigURLUsesOnlyControllerOrigin(t *testing.T) {
 		{"http://localhost:9080/base", "http://localhost:9080"},
 		{"https://[::1]:9443/base", "https://[::1]:9443"},
 	} {
-		cfg := Config{TraversalControllerURL: tc.controller, ConfigEnabled: true,
+		cfg := Static{TraversalControllerURL: tc.controller, ConfigEnabled: true,
 			ConnectorID: configConnectorID, ConfigRefreshInterval: time.Second}
 		if err := validateRemoteConfig(cfg); err != nil {
 			t.Fatal(err)
@@ -29,8 +29,10 @@ func TestConfigURLUsesOnlyControllerOrigin(t *testing.T) {
 	}
 }
 
-func TestRemoteConfigInvalidIDAndInterval(t *testing.T) {
-	cfg := Config{TraversalControllerURL: "https://edge.example.com",
+// TestRemoteConfigInvalidID: OTA needs a canonical UUID to address its
+// config. TestLoad_InvalidValues covers the refresh interval.
+func TestRemoteConfigInvalidID(t *testing.T) {
+	cfg := Static{TraversalControllerURL: "https://edge.example.com",
 		ConfigEnabled: true, ConnectorID: "../other",
 		ConfigRefreshInterval: time.Second}
 	if validateRemoteConfig(cfg) == nil {
@@ -39,13 +41,6 @@ func TestRemoteConfigInvalidIDAndInterval(t *testing.T) {
 	cfg.ConnectorID = strings.ToUpper(configConnectorID)
 	if validateRemoteConfig(cfg) == nil {
 		t.Fatal("accepted noncanonical UUID that would address a different S3 key")
-	}
-	cfg.ConnectorID = configConnectorID
-	for _, interval := range []time.Duration{0, -time.Second, 25 * time.Hour} {
-		cfg.ConfigRefreshInterval = interval
-		if validateRemoteConfig(cfg) == nil {
-			t.Fatal("accepted invalid interval")
-		}
 	}
 }
 
@@ -67,12 +62,12 @@ func TestLoadConfigEnableFlag(t *testing.T) {
 	t.Setenv("TRAVERSAL_CONNECTOR_ID", configConnectorID)
 	t.Setenv("TRAVERSAL_CONFIG_ENABLED", "")
 	cfg, err := Load()
-	if err != nil || cfg.ConfigEnabled {
+	if err != nil || cfg.Static.ConfigEnabled {
 		t.Fatalf("polling should default off: %v", err)
 	}
 	t.Setenv("TRAVERSAL_CONFIG_ENABLED", "true")
 	cfg, err = Load()
-	if err != nil || !cfg.ConfigEnabled {
+	if err != nil || !cfg.Static.ConfigEnabled {
 		t.Fatalf("polling should be enabled: %v", err)
 	}
 	t.Setenv("TRAVERSAL_CONFIG_ENABLED", "typo")

@@ -12,16 +12,13 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	"golang.org/x/net/http/httpproxy"
 
 	"github.com/InteractionLabs/traversal-connector/connector-lib/capability"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/dialpolicy"
-	"github.com/InteractionLabs/traversal-connector/connector-lib/env"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/halfconn"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe"
 	"github.com/InteractionLabs/traversal-connector/internal/config"
@@ -29,16 +26,16 @@ import (
 	"github.com/InteractionLabs/traversal-connector/internal/upstream"
 )
 
-// New builds the pipe side from the environment, or says why the connector
-// cannot run it. Responses from hosts r's rules cover are redacted; ready
-// answers probes (rawpipe.ProbeAuthority).
+// New builds the pipe side from cfg, or says why the connector cannot run
+// it. Responses from hosts r's rules cover are redacted; ready answers probes
+// (rawpipe.ProbeAuthority).
 func New(cfg *config.Config, r *redact.Redactor, ready http.Handler) (*Tunnels, error) {
-	var e env.Reader
-	verifier, trust, err := newVerifier(cfg.TraversalControllerURL)
+	s := cfg.Static
+	verifier, trust, err := newVerifier(s)
 	if err != nil {
 		return nil, err
 	}
-	dial, err := newPolicy(&e)
+	dial, err := newPolicy(s)
 	if err != nil {
 		return nil, err
 	}
@@ -55,51 +52,46 @@ func New(cfg *config.Config, r *redact.Redactor, ready http.Handler) (*Tunnels, 
 	}
 	server := &Server{
 		metrics:     m,
-		ConnectorID: cfg.ConnectorID,
+		ConnectorID: s.ConnectorID,
 		Verifier:    verifier,
 		Upstream:    up,
 		Ready:       ready,
-		MaxPipes:    e.Int("TRAVERSAL_PIPES_MAX", 200, 4096),
-		MaxLifetime: e.Duration("TRAVERSAL_PIPES_MAX_LIFETIME", 4*time.Hour),
-		PipeLimits: PipeLimits{
-			MaxStreams:       e.Int("TRAVERSAL_PIPES_MAX_STREAMS", 100, 1000),
-			StreamWindow:     e.Int("TRAVERSAL_PIPES_STREAM_WINDOW_KB", 256, 16<<10) << 10,
-			ConnectionWindow: e.Int("TRAVERSAL_PIPES_CONNECTION_WINDOW_KB", 1<<10, 64<<10) << 10,
-			IdleTimeout:      e.Duration("TRAVERSAL_PIPES_IDLE_TIMEOUT", 15*time.Minute),
-		},
+		MaxPipes:    s.MaxPipes,
+		Runtime:     cfg.Runtime,
 	}
 	t := &Tunnels{
-		ConnectorID: cfg.ConnectorID,
-		Count:       e.Int("TRAVERSAL_TUNNELS_COUNT", 2, 8),
+		ConnectorID: s.ConnectorID,
+		Count:       s.TunnelCount,
 		Server:      server,
 		Roots:       trust.Roots,
 		Kids:        trust.Kids,
 	}
 	server.Tunnels = t.Count
-	if t.TLS, t.Addr, err = tunnelTLS(cfg); err != nil {
+	if t.TLS, t.Addr, err = tunnelTLS(s); err != nil {
 		return nil, err
 	}
 	server.Certificate = t.TLS.Certificates[0]
-	if connectTo := os.Getenv("TRAVERSAL_TUNNELS_CONNECT_TO"); connectTo != "" {
-		if err := config.ValidateConnectTo("TRAVERSAL_TUNNELS_CONNECT_TO", connectTo); err != nil {
+	if s.TunnelsConnectTo != "" {
+		err := config.ValidateConnectTo("TRAVERSAL_TUNNELS_CONNECT_TO", s.TunnelsConnectTo)
+		if err != nil {
 			return nil, err
 		}
-		t.Addr = connectTo
-	} else if cfg.TraversalControllerConnectTo != "" {
+		t.Addr = s.TunnelsConnectTo
+	} else if s.TraversalControllerConnectTo != "" {
 		// Tunnels go to the controller, so its route is theirs unless set
 		// apart. config.Load has validated it.
-		t.Addr = cfg.TraversalControllerConnectTo
+		t.Addr = s.TraversalControllerConnectTo
 	}
-	if cfg.EgressProxyURL != nil {
-		if os.Getenv("TRAVERSAL_TUNNELS_CONNECT_TO") != "" {
+	if s.EgressProxyURL != "" {
+		if s.TunnelsConnectTo != "" {
 			return nil, errors.New(
 				"EGRESS_PROXY_URL cannot be combined with TRAVERSAL_TUNNELS_CONNECT_TO")
 		}
-		if t.Proxy, err = tunnelProxy(*cfg.EgressProxyURL); err != nil {
+		if t.Proxy, err = tunnelProxy(s.EgressProxyURL); err != nil {
 			return nil, err
 		}
 	}
-	return t, e.Err()
+	return t, nil
 }
 
 // tunnelProxy parses EGRESS_PROXY_URL, the http:// forward proxy tunnels
@@ -115,19 +107,26 @@ func tunnelProxy(raw string) (*url.URL, error) {
 // newPolicy is how every request a pipe carries reaches its destination:
 // through the dial policy, and the egress proxy unless NO_PROXY exempts the
 // destination.
-func newPolicy(e *env.Reader) (upstream.Dialer, error) {
-	proxy, direct, err := egressProxy()
+func newPolicy(s config.Static) (upstream.Dialer, error) {
+	proxy, direct, err := egressProxy(s)
 	if err != nil {
 		return nil, err
 	}
-	forbidden, err := forbiddenCIDRs(os.Getenv("TRAVERSAL_PIPES_FORBIDDEN_CIDRS"))
+	forbidden, err := forbiddenCIDRs(s.ForbiddenCIDRs)
 	if err != nil {
 		return nil, err
 	}
-	fromEnv := direct != nil // a proxy from HTTPS_PROXY or HTTP_PROXY, as in #67
+	// A proxy from HTTPS_PROXY or HTTP_PROXY resolves by default, as in #67.
+	resolves := direct != nil
+	if v := s.PipesEgressProxyResolves; v != "" {
+		if resolves, err = strconv.ParseBool(v); err != nil {
+			return nil, fmt.Errorf(
+				"TRAVERSAL_PIPES_EGRESS_PROXY_RESOLVES: must be true or false, got %q", v)
+		}
+	}
 	cfg := dialpolicy.Config{
 		Proxy:          proxy,
-		ProxyResolves:  e.Bool("TRAVERSAL_PIPES_EGRESS_PROXY_RESOLVES", fromEnv),
+		ProxyResolves:  resolves,
 		ExtraForbidden: forbidden,
 	}
 	proxied, err := dialpolicy.New(cfg)
@@ -164,10 +163,9 @@ func newPolicy(e *env.Reader) (upstream.Dialer, error) {
 // egressProxy is the forward proxy destinations are reached through, if any,
 // and, for one from HTTPS_PROXY or HTTP_PROXY, whether NO_PROXY sends a
 // destination direct instead.
-func egressProxy() (*url.URL, func(host string, port uint16) bool, error) {
-	ambient := httpproxy.FromEnvironment()
-	raw := cmp.Or(ambient.HTTPSProxy, ambient.HTTPProxy)
-	if setting := os.Getenv("TRAVERSAL_PIPES_EGRESS_PROXY"); setting != "" {
+func egressProxy(s config.Static) (*url.URL, func(host string, port uint16) bool, error) {
+	raw := cmp.Or(s.HTTPSProxy, s.HTTPProxy)
+	if setting := s.PipesEgressProxy; setting != "" {
 		if raw != "" {
 			slog.Info("HTTPS_PROXY, HTTP_PROXY and NO_PROXY are ignored for destinations: " +
 				"TRAVERSAL_PIPES_EGRESS_PROXY is set")
@@ -188,7 +186,7 @@ func egressProxy() (*url.URL, func(host string, port uint16) bool, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	match := (&httpproxy.Config{HTTPSProxy: raw, NoProxy: ambient.NoProxy}).ProxyFunc()
+	match := (&httpproxy.Config{HTTPSProxy: raw, NoProxy: s.NoProxy}).ProxyFunc()
 	return proxy, func(host string, port uint16) bool {
 		dest := &url.URL{Scheme: "https", Host: net.JoinHostPort(host, strconv.Itoa(int(port)))}
 		u, err := match(dest)
@@ -215,9 +213,8 @@ var bundleEnv = map[capability.Bundle]string{
 // (TRAVERSAL_CAPABILITY_KEYS, with TRAVERSAL_CAPABILITY_ISSUER), or certified
 // under a pinned root (TRAVERSAL_CAPABILITY_ROOTS) for the controller host
 // the connector dials, or both while moving from keys to roots.
-func newVerifier(controllerURL string) (*capability.Verifier, capability.Loaded, error) {
-	issuer := os.Getenv("TRAVERSAL_CAPABILITY_ISSUER")
-	keys, roots := os.Getenv("TRAVERSAL_CAPABILITY_KEYS"), os.Getenv("TRAVERSAL_CAPABILITY_ROOTS")
+func newVerifier(s config.Static) (*capability.Verifier, capability.Loaded, error) {
+	issuer, keys, roots := s.CapabilityIssuer, s.CapabilityKeys, s.CapabilityRoots
 	var host string
 	switch {
 	case keys == "" && roots == "":
@@ -227,7 +224,7 @@ func newVerifier(controllerURL string) (*capability.Verifier, capability.Loaded,
 		return nil, capability.Loaded{}, errors.New(
 			"TRAVERSAL_CAPABILITY_ISSUER: required with TRAVERSAL_CAPABILITY_KEYS")
 	case roots != "":
-		u, err := url.Parse(controllerURL)
+		u, err := url.Parse(s.TraversalControllerURL)
 		ok := false
 		if err == nil {
 			host, ok = capability.Canonical(u.Hostname())
@@ -248,7 +245,7 @@ func newVerifier(controllerURL string) (*capability.Verifier, capability.Loaded,
 // tunnelTLS is mutual TLS 1.3 to the controller host, with the connector's
 // own certificate and the controller CA (or the system roots) that
 // config.BuildClientTLSConfig trusts.
-func tunnelTLS(cfg *config.Config) (*tls.Config, string, error) {
+func tunnelTLS(cfg config.Static) (*tls.Config, string, error) {
 	u, err := url.Parse(cfg.TraversalControllerURL)
 	if err != nil || u.Scheme != "https" || cfg.TLSCert == nil || cfg.TLSKey == nil {
 		return nil, "", errors.New(

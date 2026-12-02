@@ -42,7 +42,7 @@ func TestConfigHTTPClientMTLSAndRouting(t *testing.T) {
 					&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw},
 				),
 			)
-			cfg := &config.Config{
+			cfg := config.Static{
 				TraversalControllerURL: server.URL,
 				TLSCert:                &cert,
 				TLSKey:                 &key,
@@ -81,7 +81,7 @@ func TestConfigHTTPClientMTLSAndRouting(t *testing.T) {
 					}),
 				)
 				defer proxy.Close()
-				cfg.EgressProxyURL = &proxy.URL
+				cfg.EgressProxyURL = proxy.URL
 			}
 			client, err := NewConfigHTTPClient(cfg)
 			if err != nil {

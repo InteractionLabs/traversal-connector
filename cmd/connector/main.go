@@ -37,34 +37,34 @@ func main() {
 	// Reuse the control-plane mTLS credentials for the OTLP exporters. Nil when
 	// no client cert/key is configured, leaving exporters on their default
 	// transport.
-	otlpTLS, tlsErr := config.BuildClientTLSConfig(&cfg)
+	otlpTLS, tlsErr := config.BuildClientTLSConfig(cfg.Static)
 	if tlsErr != nil {
 		slog.Error("failed to build OTLP mTLS config", "error", tlsErr)
 		os.Exit(1)
 	}
-	flush, err := setupTelemetry(&cfg, otlpTLS)
+	flush, err := setupTelemetry(cfg.Static, otlpTLS)
 	if err != nil {
 		slog.Error("failed to initialize telemetry", "error", err)
 		flush() // os.Exit runs no defers
 		os.Exit(1)
 	}
 	defer flush()
-	setMemoryLimit()
+	setMemoryLimit(cfg.Static)
 	// Emitted here rather than where the opt-out is read, so the one line saying
 	// this deployment is unobservable lands on the same stream, in the same
 	// format, as everything an operator reads after it.
-	if cfg.DisableTelemetry {
+	if cfg.Static.DisableTelemetry {
 		slog.Warn(
 			"telemetry export disabled by TRAVERSAL_DISABLE_TELEMETRY; " +
 				"Traversal cannot diagnose issues in this deployment",
 		)
 	}
-	if len(cfg.LegacyTLSEnvVars) > 0 {
+	if len(cfg.Static.LegacyTLSEnvVars) > 0 {
 		slog.Warn(
 			"controller mTLS material is read from legacy environment variables, "+
 				"which expose the private key in the process environment; "+
 				"mount it as files and set TLS_DIR instead",
-			"variables", cfg.LegacyTLSEnvVars,
+			"variables", cfg.Static.LegacyTLSEnvVars,
 		)
 	}
 
@@ -74,7 +74,7 @@ func main() {
 	)
 	defer cancel()
 
-	redactor, err := startRedaction(ctx, &cfg)
+	redactor, err := startRedaction(ctx, cfg.Static)
 	if err != nil {
 		slog.Error("refusing to start unredacted", "error", err)
 		os.Exit(1)
@@ -83,7 +83,7 @@ func main() {
 	// Probes answer with the tunnels' readiness, so the handler reads them
 	// once New has returned.
 	var tunnels *pipeserver.Tunnels
-	tunnels, err = pipeserver.New(&cfg, redactor,
+	tunnels, err = pipeserver.New(cfg, redactor,
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			router.Readiness(tunnels).ServeHTTP(w, r)
 		}))
@@ -94,19 +94,19 @@ func main() {
 	done := tunnels.Start(ctx)
 
 	slog.InfoContext(ctx, "traversal connector service starting",
-		"controller_logical_url", cfg.TraversalControllerURL,
-		"controller_logical_authority", logicalAuthority(cfg.TraversalControllerURL),
+		"controller_logical_url", cfg.Static.TraversalControllerURL,
+		"controller_logical_authority", logicalAuthority(cfg.Static.TraversalControllerURL),
 		"controller_effective_address", effectiveAddress(
-			cfg.TraversalControllerConnectTo, cfg.TraversalControllerURL,
+			cfg.Static.TraversalControllerConnectTo, cfg.Static.TraversalControllerURL,
 		),
 		"tunnels", tunnels.Count,
-		"env", cfg.EnvName)
+		"env", cfg.Static.EnvName)
 
-	if err = client.CheckConnectivity(&cfg); err != nil {
+	if err = client.CheckConnectivity(cfg.Static); err != nil {
 		slog.Error("connectivity test failed", "error", err)
 	}
 
-	defer serveProbes(&cfg, tunnels)()
+	defer serveProbes(cfg.Static, tunnels)()
 	<-done
 	slog.InfoContext(ctx, "traversal connector service shutting down")
 }
@@ -114,7 +114,7 @@ func main() {
 // setupTelemetry starts log, metric and trace export over otlpTLS, and
 // returns what flushes them at exit. Local runs log text; others log JSON to
 // stdout, and to OTLP when its endpoint is set.
-func setupTelemetry(cfg *config.Config, otlpTLS *tls.Config) (flush func(), err error) {
+func setupTelemetry(cfg config.Static, otlpTLS *tls.Config) (flush func(), err error) {
 	var localLogs slog.Handler
 	if cfg.EnvLevel.IsDev() {
 		localLogs = logging.NewTextHandler(os.Stdout)
@@ -147,7 +147,7 @@ func setupTelemetry(cfg *config.Config, otlpTLS *tls.Config) (flush func(), err 
 // A connector configured for OTA alone whose first fetch fails does not
 // start: it would forward unredacted. With a file to fall back to, it runs on
 // the file's rules instead and does not poll OTA.
-func startRedaction(ctx context.Context, cfg *config.Config) (*redact.Redactor, error) {
+func startRedaction(ctx context.Context, cfg config.Static) (*redact.Redactor, error) {
 	redactor := redact.NewRedactor()
 	if cfg.ConfigEnabled {
 		err := startRemoteRedaction(ctx, cfg, redactor)
@@ -155,15 +155,15 @@ func startRedaction(ctx context.Context, cfg *config.Config) (*redact.Redactor, 
 			return redactor, nil
 		}
 		var fatal *fatalConfigError
-		if cfg.RedactionRulesFile == nil || errors.As(err, &fatal) {
+		if cfg.RedactionRulesFile == "" || errors.As(err, &fatal) {
 			return nil, fmt.Errorf("initial remote config: %w", err)
 		}
 		slog.Warn("remote redaction config unavailable; using local redaction rules",
-			"error", err, "path", *cfg.RedactionRulesFile)
+			"error", err, "path", cfg.RedactionRulesFile)
 	}
-	if cfg.RedactionRulesFile != nil {
+	if cfg.RedactionRulesFile != "" {
 		loader := redact.NewFileLoader(
-			*cfg.RedactionRulesFile, redactor, cfg.RedactionReloadInterval,
+			cfg.RedactionRulesFile, redactor, cfg.RedactionReloadInterval,
 		)
 		if err := loader.LoadInitial(); err != nil {
 			return nil, fmt.Errorf("local redaction rules: %w", err)
@@ -189,7 +189,7 @@ func (e *fatalConfigError) Unwrap() error { return e.err }
 // endpoint into redactor and, if it loaded, keeps it current.
 func startRemoteRedaction(
 	ctx context.Context,
-	cfg *config.Config,
+	cfg config.Static,
 	redactor *redact.Redactor,
 ) error {
 	httpClient, err := client.NewConfigHTTPClient(cfg)
@@ -204,7 +204,7 @@ func startRemoteRedaction(
 	if err != nil {
 		return err
 	}
-	if raw := os.Getenv("TRAVERSAL_CONFIG_KEYS"); raw != "" {
+	if raw := cfg.ConfigSigningKeys; raw != "" {
 		// Installed keys: only configs Traversal signed for this connector
 		// apply. A bundle that does not parse is a misconfiguration, so it
 		// refuses to start rather than fall back.
@@ -223,10 +223,10 @@ func startRemoteRedaction(
 
 // serveProbes serves /healthz and /readyz on HTTP_PORT, and returns what
 // shuts the server down.
-func serveProbes(cfg *config.Config, tunnels router.Tunnels) (shutdown func()) {
+func serveProbes(cfg config.Static, tunnels router.Tunnels) (shutdown func()) {
 	srv := &http.Server{
 		Addr:              ":" + cfg.HTTPPort,
-		Handler:           router.NewRouter(*cfg, tunnels),
+		Handler:           router.NewRouter(cfg, tunnels),
 		ReadHeaderTimeout: readHeaderTimeout,
 	}
 	go func() {
@@ -261,16 +261,16 @@ func logicalAuthority(logicalURL string) string {
 
 // parseOTLPEgressProxyURL parses cfg.EgressProxyURL for use by the OTLP
 // exporters. An invalid value is logged and ignored — the exporters then
-// dial directly. A nil input (proxy not configured) returns nil.
-func parseOTLPEgressProxyURL(raw *string) *url.URL {
-	if raw == nil {
+// dial directly. An empty input (proxy not configured) returns nil.
+func parseOTLPEgressProxyURL(raw string) *url.URL {
+	if raw == "" {
 		return nil
 	}
-	parsed, err := url.Parse(*raw)
+	parsed, err := url.Parse(raw)
 	if err != nil {
 		slog.Error(
 			"invalid EGRESS_PROXY_URL for OTLP, exporters will dial direct",
-			"egress_proxy_url", *raw, "error", err,
+			"egress_proxy_url", raw, "error", err,
 		)
 		return nil
 	}

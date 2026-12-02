@@ -1,0 +1,59 @@
+package config
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// TestSettingsTable: every setting has a key and an environment variable,
+// none shared, a default that is valid, and tags the loader knows; every
+// Runtime setting is overridable.
+func TestSettingsTable(t *testing.T) {
+	var s Static
+	var r Runtime
+	keys, envs := map[string]bool{}, map[string]bool{}
+	for _, v := range []reflect.Value{reflect.ValueOf(&s).Elem(), reflect.ValueOf(&r).Elem()} {
+		for i := range v.NumField() {
+			sf := v.Type().Field(i)
+			if (sf.Tag.Get("key") == "") != (sf.Tag.Get("env") == "") {
+				t.Errorf("%s: a setting needs both a key and an env tag", sf.Name)
+			}
+		}
+	}
+	for _, f := range fields(&s, &r) {
+		key := f.tag.Get("key")
+		if keys[key] {
+			t.Errorf("key %s is used twice", key)
+		}
+		keys[key] = true
+		for name := range strings.SplitSeq(f.tag.Get("env"), ",") {
+			if envs[name] {
+				t.Errorf("%s: %s is used twice", key, name)
+			}
+			envs[name] = true
+		}
+		if f.live && !f.overridable() {
+			t.Errorf("%s: a Runtime setting must be overridable", key)
+		}
+		if err := f.set(f.tag.Get("default")); err != nil {
+			t.Errorf("%s: default: %v", key, err)
+		}
+		for _, bound := range []string{"min", "max"} {
+			if v := f.tag.Get(bound); v != "" {
+				if _, err := f.parseInt(v); err != nil {
+					t.Errorf("%s: %s: %v", key, bound, err)
+				}
+			}
+		}
+		if show := f.tag.Get("show"); show != "" && show != "secret" && show != "url" {
+			t.Errorf("%s: unknown show %q", key, show)
+		}
+		if ota := f.tag.Get("ota"); ota != "" && ota != "override" {
+			t.Errorf("%s: unknown ota %q", key, ota)
+		}
+		if invalid := f.tag.Get("invalid"); invalid != "" && invalid != "default" {
+			t.Errorf("%s: unknown invalid %q", key, invalid)
+		}
+	}
+}

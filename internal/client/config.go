@@ -9,7 +9,7 @@ import (
 
 // NewConfigHTTPClient shares controller mTLS, CA verification, explicit proxy
 // and connect-to routing, without changing the long-lived tunnel's timeouts.
-func NewConfigHTTPClient(cfg *config.Config) (*http.Client, error) {
+func NewConfigHTTPClient(cfg config.Static) (*http.Client, error) {
 	transport, err := newTransport(cfg)
 	if err != nil {
 		return nil, err
