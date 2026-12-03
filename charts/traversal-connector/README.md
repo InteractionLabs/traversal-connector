@@ -14,8 +14,18 @@ containers.
 
 ## Redaction configuration
 
-The connector redacts responses by the rules in a local rules file. Without
-one, it runs without redaction.
+The connector redacts responses by the rules in a local rules file. With
+remote config overrides on, Traversal can override them; an override replaces
+the local rules entirely. With neither, the connector runs without redaction.
+
+```yaml
+configUpdates:
+  enabled: true
+  refreshInterval: "30s"
+```
+
+With overrides on, the connector does not start if it cannot fetch them or
+they do not apply. With no overrides file, it starts on its local settings.
 
 Provide inline TOML that the chart renders into a ConfigMap:
 
