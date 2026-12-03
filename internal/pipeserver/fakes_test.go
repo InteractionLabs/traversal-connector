@@ -90,6 +90,7 @@ func newHarness(t *testing.T, cfg *config.Config, dest string) *harness {
 	}
 	accept := controller(t, h.tunnels)
 	ctx, cancel := context.WithCancel(t.Context())
+	h.tunnels.Server.Restart = cancel // as the connector's root context
 	done := h.tunnels.Start(ctx)
 	t.Cleanup(func() { cancel(); <-done })
 	h.cc = accept()
