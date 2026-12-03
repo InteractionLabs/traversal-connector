@@ -33,6 +33,7 @@ import (
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe"
 	"github.com/InteractionLabs/traversal-connector/internal/config"
 	"github.com/InteractionLabs/traversal-connector/internal/config/configtest"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 	"github.com/InteractionLabs/traversal-connector/internal/redact"
 	"github.com/InteractionLabs/traversal-connector/internal/telemetry"
 )
@@ -59,7 +60,7 @@ func structuredEmailRule(fields ...string) redact.Rule {
 }
 
 func responseTestConfig() *config.Config {
-	return configtest.New(func(s *config.Static, r *config.Runtime) {
+	return configtest.New(func(s *settings.Static, r *settings.Runtime) {
 		s.RequestTimeout = 5 * time.Second
 		r.MaxRequestBodySizeMB = 32
 		r.MaxResponseBodySizeMB = 32

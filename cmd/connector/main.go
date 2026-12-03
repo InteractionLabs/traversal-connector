@@ -18,6 +18,7 @@ import (
 	"github.com/InteractionLabs/traversal-connector/connector-lib/telemetry"
 	"github.com/InteractionLabs/traversal-connector/internal/client"
 	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 	"github.com/InteractionLabs/traversal-connector/internal/pipeserver"
 	"github.com/InteractionLabs/traversal-connector/internal/redact"
 	"github.com/InteractionLabs/traversal-connector/internal/router"
@@ -37,7 +38,7 @@ func main() {
 	// Reuse the control-plane mTLS credentials for the OTLP exporters. Nil when
 	// no client cert/key is configured, leaving exporters on their default
 	// transport.
-	otlpTLS, tlsErr := config.BuildClientTLSConfig(cfg.Static)
+	otlpTLS, tlsErr := settings.BuildClientTLSConfig(cfg.Static)
 	if tlsErr != nil {
 		slog.Error("failed to build OTLP mTLS config", "error", tlsErr)
 		os.Exit(1)
@@ -114,7 +115,7 @@ func main() {
 // setupTelemetry starts log, metric and trace export over otlpTLS, and
 // returns what flushes them at exit. Local runs log text; others log JSON to
 // stdout, and to OTLP when its endpoint is set.
-func setupTelemetry(cfg config.Static, otlpTLS *tls.Config) (flush func(), err error) {
+func setupTelemetry(cfg settings.Static, otlpTLS *tls.Config) (flush func(), err error) {
 	var localLogs slog.Handler
 	if cfg.EnvLevel.IsDev() {
 		localLogs = logging.NewTextHandler(os.Stdout)
@@ -147,7 +148,7 @@ func setupTelemetry(cfg config.Static, otlpTLS *tls.Config) (flush func(), err e
 // A connector configured for OTA alone whose first fetch fails does not
 // start: it would forward unredacted. With a file to fall back to, it runs on
 // the file's rules instead and does not poll OTA.
-func startRedaction(ctx context.Context, cfg config.Static) (*redact.Redactor, error) {
+func startRedaction(ctx context.Context, cfg settings.Static) (*redact.Redactor, error) {
 	redactor := redact.NewRedactor()
 	if cfg.ConfigEnabled {
 		err := startRemoteRedaction(ctx, cfg, redactor)
@@ -189,7 +190,7 @@ func (e *fatalConfigError) Unwrap() error { return e.err }
 // endpoint into redactor and, if it loaded, keeps it current.
 func startRemoteRedaction(
 	ctx context.Context,
-	cfg config.Static,
+	cfg settings.Static,
 	redactor *redact.Redactor,
 ) error {
 	httpClient, err := client.NewConfigHTTPClient(cfg)
@@ -208,7 +209,7 @@ func startRemoteRedaction(
 		// Installed keys: only configs Traversal signed for this connector
 		// apply. A bundle that does not parse is a misconfiguration, so it
 		// refuses to start rather than fall back.
-		keys, keysErr := capability.ParseKeys([]byte(config.DecodePEM(raw)))
+		keys, keysErr := capability.ParseKeys([]byte(settings.DecodePEM(raw)))
 		if keysErr != nil {
 			return &fatalConfigError{fmt.Errorf("TRAVERSAL_CONFIG_KEYS: %w", keysErr)}
 		}
@@ -223,7 +224,7 @@ func startRemoteRedaction(
 
 // serveProbes serves /healthz and /readyz on HTTP_PORT, and returns what
 // shuts the server down.
-func serveProbes(cfg config.Static, tunnels router.Tunnels) (shutdown func()) {
+func serveProbes(cfg settings.Static, tunnels router.Tunnels) (shutdown func()) {
 	srv := &http.Server{
 		Addr:              ":" + cfg.HTTPPort,
 		Handler:           router.NewRouter(cfg, tunnels),

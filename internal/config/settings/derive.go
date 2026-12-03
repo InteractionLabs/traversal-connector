@@ -1,11 +1,11 @@
-package config
+package settings
 
 import "strings"
 
-// derive sets the settings computed from others, once all are read. It runs
-// on every set of settings the connector builds, whatever their source.
-func derive(all *Settings) error {
-	s := &all.Static
+// Derive sets the settings computed from others, once the tagged ones are
+// read. Only Static settings are derived. It runs on every set of settings
+// the connector builds, whatever their source, before Check.
+func Derive(s *Static) error {
 	// Strip surrounding quotes. docker-compose list-syntax env vars
 	// (- KEY="val") keep the quotes as part of the value, which would otherwise
 	// be sent verbatim in the X-Traversal-Connector-ID header and never match

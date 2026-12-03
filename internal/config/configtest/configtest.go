@@ -5,19 +5,20 @@ import (
 	"time"
 
 	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 )
 
 // New is a Config whose settings the connector's tests rely on start at
-// their defaults in settings.go, as edit changes them.
-func New(edit func(*config.Static, *config.Runtime)) *config.Config {
-	s := config.Static{
+// their defaults in package settings, as edit changes them.
+func New(edit func(*settings.Static, *settings.Runtime)) *config.Config {
+	s := settings.Static{
 		RequestTimeout:          time.Minute,
 		UpstreamTLSVerify:       true,
 		TunnelCount:             2,
 		MaxPipes:                200,
 		MaxConcurrentRedactions: 8,
 	}
-	r := config.Runtime{
+	r := settings.Runtime{
 		PipeMaxLifetime:              4 * time.Hour,
 		PipeIdleTimeout:              15 * time.Minute,
 		PipeMaxStreams:               100,

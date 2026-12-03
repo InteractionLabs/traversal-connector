@@ -1,10 +1,6 @@
 package config
 
-// Settings are every setting, the Static and the Runtime ones together.
-type Settings struct {
-	Static  Static
-	Runtime Runtime
-}
+import "github.com/InteractionLabs/traversal-connector/internal/config/settings"
 
 // inputs are the text each setting is read from, by key: the value of the
 // first of its environment variables that is set, or "" when none is.
@@ -13,26 +9,36 @@ type inputs map[string]string
 // read is the inputs getenv gives.
 func read(getenv func(string) string) inputs {
 	in := inputs{}
-	for _, f := range fields(&Settings{}) {
+	for _, f := range fields(&built{}) {
 		in[f.key()] = f.local(getenv)
 	}
 	return in
 }
 
+// built is every setting, as build makes them.
+type built struct {
+	static  settings.Static
+	runtime settings.Runtime
+	// warnings are values build accepted that may not be what was meant.
+	warnings []error
+}
+
 // build is the settings in describes: each one parsed as its tags say
-// (tags.go), the derived ones computed (derived.go), then all of them checked
-// together (check.go). It knows no setting by name, so a new setting needs no
-// change here. warnings are values it accepted that may not be what was
-// meant.
-func build(in inputs) (s Settings, warnings []error, err error) {
-	if warnings, err = fill(&s, in); err != nil {
-		return Settings{}, nil, err
+// (tags.go), then the derived ones computed (settings.Derive) and all of them
+// checked together (settings.Check). It knows no setting by name, so a new
+// setting needs no change here.
+func build(in inputs) (built, error) {
+	var b built
+	ignored, err := fill(&b, in)
+	if err != nil {
+		return built{}, err
 	}
-	if err := derive(&s); err != nil {
-		return Settings{}, nil, err
+	if err := settings.Derive(&b.static); err != nil {
+		return built{}, err
 	}
-	if err := check(s); err != nil {
-		return Settings{}, nil, err
+	if err := settings.Check(b.static); err != nil {
+		return built{}, err
 	}
-	return s, warnings, nil
+	b.warnings = ignored
+	return b, nil
 }

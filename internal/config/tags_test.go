@@ -7,12 +7,12 @@ import (
 )
 
 // TestSettingsTable: every setting has a key and an environment variable,
-// none shared, a default that is valid, and tags the loader knows; every
+// none shared, a default that is valid, and tags package config knows; every
 // Runtime setting is overridable.
 func TestSettingsTable(t *testing.T) {
-	var s Settings
+	var b built
 	keys, envs := map[string]bool{}, map[string]bool{}
-	for _, v := range []reflect.Value{reflect.ValueOf(&s.Static).Elem(), reflect.ValueOf(&s.Runtime).Elem()} {
+	for _, v := range []reflect.Value{reflect.ValueOf(&b.static).Elem(), reflect.ValueOf(&b.runtime).Elem()} {
 		for i := range v.NumField() {
 			sf := v.Type().Field(i)
 			if (sf.Tag.Get("key") == "") != (sf.Tag.Get("env") == "") {
@@ -20,7 +20,7 @@ func TestSettingsTable(t *testing.T) {
 			}
 		}
 	}
-	for _, f := range fields(&s) {
+	for _, f := range fields(&b) {
 		key := f.tag.Get("key")
 		if keys[key] {
 			t.Errorf("key %s is used twice", key)
@@ -32,7 +32,7 @@ func TestSettingsTable(t *testing.T) {
 			}
 			envs[name] = true
 		}
-		if f.live && f.tag.Get("ota") != "override" {
+		if f.runtime && f.tag.Get("ota") != "override" {
 			t.Errorf("%s: a Runtime setting must be overridable", key)
 		}
 		if err := f.set(f.tag.Get("default")); err != nil {

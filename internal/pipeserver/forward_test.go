@@ -27,6 +27,7 @@ import (
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe/rawpipetest"
 	"github.com/InteractionLabs/traversal-connector/internal/config"
 	"github.com/InteractionLabs/traversal-connector/internal/config/configtest"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 	"github.com/InteractionLabs/traversal-connector/internal/redact"
 )
 
@@ -139,7 +140,7 @@ func TestCustomerCA(t *testing.T) {
 		status int
 	}{"customer CA": {&caPEM, 200}, "system roots only": {nil, 502}} {
 		t.Run(name, func(t *testing.T) {
-			h := newHarness(t, configtest.New(func(s *config.Static, r *config.Runtime) {
+			h := newHarness(t, configtest.New(func(s *settings.Static, r *settings.Runtime) {
 				s.UpstreamTLSVerify = true
 				s.UpstreamTLSCA = c.ca
 				s.RequestTimeout = 5 * time.Second
@@ -201,7 +202,7 @@ func TestUploadStreamed(t *testing.T) {
 		got <- n + m
 	}))
 	t.Cleanup(srv.Close)
-	h := newHarness(t, configtest.New(func(s *config.Static, r *config.Runtime) {
+	h := newHarness(t, configtest.New(func(s *settings.Static, r *settings.Runtime) {
 		s.RequestTimeout = 5 * time.Second
 		r.MaxRequestBodySizeMB = 1
 	}),
@@ -267,7 +268,7 @@ func TestRedaction(t *testing.T) {
 		Hosts: []string{`covered\.internal`}}}}); err != nil {
 		t.Fatal(err)
 	}
-	h := newHarness(t, configtest.New(func(s *config.Static, r *config.Runtime) {
+	h := newHarness(t, configtest.New(func(s *settings.Static, r *settings.Runtime) {
 		s.RequestTimeout = 500 * time.Millisecond
 		r.MaxResponseBodySizeMB = 1
 		r.MaxDecodedResponseBodySizeMB = 4
@@ -428,7 +429,7 @@ func TestBodyLimits(t *testing.T) {
 		Type: "regex", Pattern: `[a-z]+@[a-z.]+`, Hosts: []string{`covered\.internal`}}}}); err != nil {
 		t.Fatal(err)
 	}
-	h := newHarness(t, configtest.New(func(s *config.Static, r *config.Runtime) {
+	h := newHarness(t, configtest.New(func(s *settings.Static, r *settings.Runtime) {
 		s.RequestTimeout = 5 * time.Second
 		r.MaxRequestBodySizeMB = 1
 		r.MaxResponseBodySizeMB = 1
@@ -516,7 +517,7 @@ func TestUncoveredStreamCap(t *testing.T) {
 		return r
 	}
 	cfg := func() *config.Config {
-		return configtest.New(func(s *config.Static, r *config.Runtime) {
+		return configtest.New(func(s *settings.Static, r *settings.Runtime) {
 			s.RequestTimeout = 5 * time.Second
 			r.MaxResponseBodySizeMB = 1
 			r.MaxDecodedResponseBodySizeMB = 4

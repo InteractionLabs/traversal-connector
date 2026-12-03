@@ -7,36 +7,40 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 )
 
 // field is one setting: a struct field with a key tag.
 type field struct {
 	tag   reflect.StructTag
 	value reflect.Value
-	live  bool
+	// runtime is whether it is a Runtime setting, rather than a Static one.
+	runtime bool
 }
 
-// fields are the settings in s.
-func fields(s *Settings) []field {
+// fields are the settings in b, Static then Runtime, in their struct order.
+func fields(b *built) []field {
 	var all []field
-	static, runtime := reflect.ValueOf(&s.Static).Elem(), reflect.ValueOf(&s.Runtime).Elem()
+	static, runtime := reflect.ValueOf(&b.static).Elem(), reflect.ValueOf(&b.runtime).Elem()
 	for _, v := range []reflect.Value{static, runtime} {
 		for i := range v.NumField() {
 			if tag := v.Type().Field(i).Tag; tag.Get("key") != "" {
-				all = append(all, field{tag, v.Field(i), v.Type() == reflect.TypeFor[Runtime]()})
+				all = append(all,
+					field{tag, v.Field(i), v.Type() == reflect.TypeFor[settings.Runtime]()})
 			}
 		}
 	}
 	return all
 }
 
-// fill sets every setting in s from its input, or from its default when the
+// fill sets every setting in b from its input, or from its default when the
 // input is empty. A value that does not parse is an error, unless the setting
 // has invalid:"default": it then runs its default, and ignored says why. A
 // required setting unset is an error.
-func fill(s *Settings, in inputs) (ignored []error, _ error) {
+func fill(b *built, in inputs) (ignored []error, _ error) {
 	var errs []error
-	for _, f := range fields(s) {
+	for _, f := range fields(b) {
 		raw := in[f.key()]
 		if raw == "" {
 			raw = f.tag.Get("default")

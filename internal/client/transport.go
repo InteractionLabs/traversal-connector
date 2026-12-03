@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 )
 
 const (
@@ -25,7 +25,7 @@ const (
 // newTransport returns the HTTP transport for the controller connection.
 // URL scheme decides TLS vs h2c. config.Load enforces certs-required for
 // https://. An error here indicates the Config was not validated by Load.
-func newTransport(cfg config.Static) (http.RoundTripper, error) {
+func newTransport(cfg settings.Static) (http.RoundTripper, error) {
 	controllerURL, err := url.Parse(cfg.TraversalControllerURL)
 	if err != nil {
 		return nil, fmt.Errorf(
@@ -55,8 +55,8 @@ func newTransport(cfg config.Static) (http.RoundTripper, error) {
 // newTLSTransport builds the TLS transport for an https:// controller URL.
 // mTLS is required: TLSCert and TLSKey must be non-nil and parseable. Both
 // are validated by config.Load; an error here indicates Load was bypassed.
-func newTLSTransport(cfg config.Static) (http.RoundTripper, error) {
-	tlsConfig, err := config.BuildClientTLSConfig(cfg)
+func newTLSTransport(cfg settings.Static) (http.RoundTripper, error) {
+	tlsConfig, err := settings.BuildClientTLSConfig(cfg)
 	if err != nil {
 		return nil, err
 	}

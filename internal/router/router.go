@@ -11,7 +11,7 @@ import (
 	sloggin "github.com/samber/slog-gin"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 
-	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 )
 
 // Tunnels is the connector's tunnels as readiness sees them.
@@ -24,7 +24,7 @@ type Tunnels interface {
 
 // NewRouter creates a gin HTTP engine for the traversal connector with health and
 // readiness endpoints. Readiness is the tunnels'.
-func NewRouter(cfg config.Static, tunnels Tunnels) *gin.Engine {
+func NewRouter(cfg settings.Static, tunnels Tunnels) *gin.Engine {
 	if cfg.EnvLevel.IsDev() {
 		gin.SetMode(gin.DebugMode)
 	} else {

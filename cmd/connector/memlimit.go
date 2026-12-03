@@ -5,7 +5,7 @@ import (
 	"runtime/debug"
 	"strconv"
 
-	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 )
 
 // memoryLimitShare is the part of the container's memory limit the Go
@@ -18,7 +18,7 @@ const memoryLimitShare = 0.9
 // renders it from the downward API. The downward API cannot scale a value, so
 // GOMEMLIMIT cannot be rendered directly. Unset, not a positive integer, or
 // with GOMEMLIMIT set (which Go has already applied), Go's default stays.
-func setMemoryLimit(cfg config.Static) {
+func setMemoryLimit(cfg settings.Static) {
 	raw := cfg.MemoryLimitBytes
 	if raw == "" || cfg.GoMemLimit != "" {
 		return

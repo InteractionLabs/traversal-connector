@@ -1,4 +1,8 @@
-package config
+// Package settings defines the connector's settings: every one is a field of
+// Static or Runtime, below. Derive computes the ones that come from others,
+// and Check refuses settings that cannot work. Package config reads them from
+// the environment.
+package settings
 
 import (
 	"time"
@@ -7,7 +11,7 @@ import (
 )
 
 // The fields of Static and Runtime are the connector's settings. Each one's
-// tags say how it is read and reported:
+// tags say how package config reads and reports it:
 //
 //   - key: its name in reports, which is the path of its Helm value where it
 //     has one, such as pipes.idleTimeout. Keys are a contract with the
@@ -27,7 +31,7 @@ import (
 // connector reported its config; once reports show no deployment depends on
 // that, each can lose the tag.
 //
-// Untagged fields are derived from tagged ones while loading and are not
+// Untagged fields are computed from tagged ones by Derive and are not
 // reported.
 
 // Static settings are read once, at startup. An override to one applies at

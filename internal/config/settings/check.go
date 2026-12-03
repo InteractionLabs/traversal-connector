@@ -1,4 +1,4 @@
-package config
+package settings
 
 import (
 	"crypto/tls"
@@ -17,11 +17,10 @@ import (
 // maxTCPPort is the highest port an endpoint URL can name.
 const maxTCPPort = 65535
 
-// check refuses settings that cannot work, alone or together. It runs after
-// derive, on every set of settings the connector builds, whatever their
+// Check refuses settings that cannot work, alone or together. It runs after
+// Derive, on every set of settings the connector builds, whatever their
 // source.
-func check(all Settings) error {
-	s := all.Static
+func Check(s Static) error {
 	if s.EgressProxyURL != "" && (s.TraversalControllerConnectTo != "" || s.OTLPConnectTo != "") {
 		return errors.New(
 			"EGRESS_PROXY_URL cannot be combined with " +
@@ -56,7 +55,7 @@ func check(all Settings) error {
 // outside. Failing at startup surfaces that at deploy time rather than at the
 // first incident.
 //
-// Opting out is the exception: derive has dropped the endpoints of a
+// Opting out is the exception: Derive has dropped the endpoints of a
 // deployment that opted out.
 func checkTelemetry(cfg Static) error {
 	if cfg.DisableTelemetry {

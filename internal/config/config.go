@@ -1,3 +1,5 @@
+// Package config loads the connector's settings, defined in package
+// settings.
 package config
 
 import (
@@ -7,37 +9,31 @@ import (
 	"sync/atomic"
 
 	"github.com/joho/godotenv"
+
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 )
 
 // Config is the connector's settings.
 type Config struct {
-	// Static settings never change while the process runs.
-	Static Static
-
-	runtime atomic.Pointer[Runtime]
+	// Static settings that never change while the process runs.
+	Static settings.Static
+	// Runtime settings that may update while the process runs.
+	runtime atomic.Pointer[settings.Runtime]
 }
 
-// New is a Config with these settings. Load is how the connector gets one;
-// tests build them with New.
-func New(s Static, r Runtime) *Config {
+// Constructs a Config object. This constructor is exported for tests.
+// Use Load to get a Config in production.
+func New(s settings.Static, r settings.Runtime) *Config {
 	c := &Config{Static: s}
 	c.runtime.Store(&r)
 	return c
 }
 
-// Runtime is the current live settings. Read it once at the start of a pipe
-// or request and use that snapshot until it ends. Never keep it longer, and
-// never modify it: a new value replaces the whole snapshot.
-func (c *Config) Runtime() *Runtime { return c.runtime.Load() }
+// Runtime is a snapshot of the current live runtime settings.
+func (c *Config) Runtime() *settings.Runtime { return c.runtime.Load() }
 
-// Load reads the settings from the environment, with defaults for any unset,
-// and checks them. It fails when a required setting is missing, any is
-// invalid, or the settings conflict. A setting with invalid:"default" runs its
-// default instead of failing.
+// Loads connector settings from the environment or applies default values.
 func Load() (*Config, error) {
-	// If ENV_FILE is set, load KEY=value pairs from that path into the process
-	// environment. Useful for deployments that inject secrets as a dotenv-
-	// formatted file (e.g. Vault Agent writing to a mounted path).
 	if envFile := os.Getenv("ENV_FILE"); envFile != "" {
 		if err := godotenv.Load(envFile); err != nil {
 			return nil, fmt.Errorf("load ENV_FILE %s: %w", envFile, err)
@@ -48,12 +44,12 @@ func Load() (*Config, error) {
 		slog.Debug("no ./.env file loaded", "error", err)
 	}
 
-	s, warnings, err := build(read(os.Getenv))
+	b, err := build(read(os.Getenv))
 	if err != nil {
 		return nil, err
 	}
-	for _, w := range warnings {
+	for _, w := range b.warnings {
 		slog.Warn("config warning", "warning", w)
 	}
-	return New(s.Static, s.Runtime), nil
+	return New(b.static, b.runtime), nil
 }

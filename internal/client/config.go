@@ -4,12 +4,12 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 )
 
 // NewConfigHTTPClient shares controller mTLS, CA verification, explicit proxy
 // and connect-to routing, without changing the long-lived tunnel's timeouts.
-func NewConfigHTTPClient(cfg config.Static) (*http.Client, error) {
+func NewConfigHTTPClient(cfg settings.Static) (*http.Client, error) {
 	transport, err := newTransport(cfg)
 	if err != nil {
 		return nil, err
