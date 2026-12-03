@@ -50,7 +50,7 @@ func (s *Server) h2() *http.HTTP2Config {
 	tunnels := max(1, s.Tunnels)
 	perTunnel := max(1, (s.MaxPipes+tunnels-1)/tunnels)
 	return &http.HTTP2Config{
-		// Headroom for drain requests and refusals.
+		// Headroom for the edge controller's requests and refusals.
 		MaxConcurrentStreams:          min(perTunnel+16, 1<<20),
 		MaxReceiveBufferPerStream:     streamWindow,
 		MaxReceiveBufferPerConnection: min(perTunnel*streamWindow, 1<<30),
@@ -76,7 +76,11 @@ type Server struct {
 	// Runtime is the current live settings. Each pipe reads them once, as
 	// it starts, for its lifetime, idle timeout and HTTP/2 limits.
 	Runtime func() *settings.Runtime
-	metrics *metrics
+	// Describe is the connector's configuration report, the JSON answer to
+	// a rawpipe.DescribeMethod request (config.Config.Describe). It is nil
+	// with telemetry disabled, and the request is then answered 403.
+	Describe func() []byte
+	metrics  *metrics
 
 	pipes drain.Tracker
 	// requests counts the requests being forwarded now, on all pipes: what a
@@ -182,10 +186,11 @@ func (s *Server) requested(p *pipeServer) {
 	}
 }
 
-// ServeConn serves pipes on one tunnel until it closes. drained runs once if
-// the edge controller asks for a replacement tunnel. The tunnel is HTTP/2
-// with prior knowledge inside TLS whose ALPN is rawpipe.ALPN, not h2; net/http
-// would serve a *tls.Conn by its ALPN, so it gets nc without its TLS state.
+// ServeConn serves pipes on one tunnel, and the edge controller's requests
+// on it, until it closes. drained runs once if the edge controller asks for
+// a replacement tunnel. The tunnel is HTTP/2 with prior knowledge inside TLS
+// whose ALPN is rawpipe.ALPN, not h2; net/http would serve a *tls.Conn by its
+// ALPN, so it gets nc without its TLS state.
 func (s *Server) ServeConn(nc net.Conn, drained func()) {
 	var once sync.Once
 	protocols := new(http.Protocols)
@@ -195,11 +200,19 @@ func (s *Server) ServeConn(nc net.Conn, drained func()) {
 		HTTP2:             s.h2(),
 		ReadHeaderTimeout: prefaceTimeout,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == rawpipe.DrainMethod {
+			switch r.Method {
+			case rawpipe.DrainMethod:
 				once.Do(drained)
-				return
+			case rawpipe.DescribeMethod:
+				if s.Describe == nil {
+					http.Error(w, "telemetry is disabled", http.StatusForbidden)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(s.Describe())
+			default:
+				s.serve(w, r)
 			}
-			s.serve(w, r)
 		}),
 	}, struct{ net.Conn }{nc})
 }

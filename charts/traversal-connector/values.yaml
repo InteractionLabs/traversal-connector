@@ -133,7 +133,8 @@ upstreamTLS:
 #
 # STRONGLY DISCOURAGED: setting this to true stops all export, and Traversal
 # cannot diagnose or assist with issues in a deployment that reports nothing.
-# It also disables the forwarder sidecar below.
+# It also disables the forwarder sidecar below, and the connector's settings
+# report to Traversal.
 disableTelemetry: false     # → TRAVERSAL_DISABLE_TELEMETRY (only set when true)
 
 otel:

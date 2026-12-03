@@ -98,11 +98,15 @@ func (f field) local(getenv func(string) string) string {
 	return ""
 }
 
-// set parses raw into the field; empty is the zero value.
+// set parses raw into the field; empty is the zero value. Its errors show
+// raw only as a report would (field.shown).
 func (f field) set(raw string) error {
 	v := f.value
 	if u, ok := v.Addr().Interface().(encoding.TextUnmarshaler); ok && raw != "" {
 		if err := u.UnmarshalText([]byte(raw)); err != nil {
+			if f.tag.Get("show") != "" {
+				return f.errorf("is not a valid value") // the type's error may quote it
+			}
 			return f.errorf("%v", err)
 		}
 		return nil
@@ -115,7 +119,7 @@ func (f field) set(raw string) error {
 	case v.Kind() == reflect.Bool:
 		b, err := strconv.ParseBool(raw)
 		if err != nil {
-			return f.errorf("must be true or false, got %q", raw)
+			return f.errorf("must be true or false, got %q", f.shown(raw))
 		}
 		v.SetBool(b)
 	default:
@@ -125,12 +129,12 @@ func (f field) set(raw string) error {
 		}
 		if limit := f.tag.Get("min"); limit != "" {
 			if lo, _ := f.parseInt(limit); n < lo {
-				return f.errorf("must be at least %s, got %q", limit, raw)
+				return f.errorf("must be at least %s, got %q", limit, f.shown(raw))
 			}
 		}
 		if limit := f.tag.Get("max"); limit != "" {
 			if hi, _ := f.parseInt(limit); n > hi {
-				return f.errorf("must be at most %s, got %q", limit, raw)
+				return f.errorf("must be at most %s, got %q", limit, f.shown(raw))
 			}
 		}
 		v.SetInt(n)
@@ -143,19 +147,21 @@ func (f field) parseInt(raw string) (int64, error) {
 	if f.value.Type() == reflect.TypeFor[time.Duration]() {
 		d, err := time.ParseDuration(raw)
 		if err != nil {
-			return 0, f.errorf("must be a duration such as 15m, got %q", raw)
+			return 0, f.errorf("must be a duration such as 15m, got %q", f.shown(raw))
 		}
 		return int64(d), nil
 	}
 	n, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || f.value.OverflowInt(n) {
-		return 0, f.errorf("must be a whole number, got %q", raw)
+		return 0, f.errorf("must be a whole number, got %q", f.shown(raw))
 	}
 	return n, nil
 }
 
 // errorf is an error about the setting, naming it by its environment
 // variable and key, or by its key alone when it has no environment variable.
+// The report and the logs show it, so a value in it must be as the report
+// shows it (field.shown).
 func (f field) errorf(format string, args ...any) error {
 	name := f.key()
 	if env := f.env(); env != "" {

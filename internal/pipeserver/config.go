@@ -63,6 +63,9 @@ func New(cfg *config.Config, ready http.Handler) (*Tunnels, error) {
 		MaxPipes:    s.MaxPipes,
 		Runtime:     cfg.Runtime,
 	}
+	if !s.DisableTelemetry {
+		server.Describe = cfg.Describe
+	}
 	drain, drainSource := resolveDrainGrace(s)
 	pod, _ := os.Hostname() // the pod's name in Kubernetes; empty is left out
 	t := &Tunnels{

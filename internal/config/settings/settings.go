@@ -24,14 +24,17 @@ import (
 //     redaction.reloadInterval, and a change applies as any other would. An
 //     override holds the contents.
 //   - default: its value when unset. min and max bound it, in its own units.
-//     A type with an UnmarshalText method reads its own value.
+//     A type with an UnmarshalText method reads its own value, and its
+//     MarshalText method writes it for the report.
 //   - required: startup fails when it is unset.
 //   - ota:"override": Traversal may override it. Without it, it is locked.
 //   - show: how it is reported; every setting has one. show:"plain": as it
-//     is. show:"secret": only as set or unset. show:"url": with any
-//     credentials in the URL removed.
+//     is. show:"secret": only as set or unset. show:"url": without the URL's
+//     userinfo, query and fragment, where URLs carry credentials; its path
+//     is reported.
 //   - invalid:"default": a value that does not parse, or is out of bounds,
-//     runs the default, with a warning and the report saying why.
+//     runs the default, with a warning, and the report showing the local
+//     value beside the default it runs.
 //
 // Without invalid:"default", such a value stops startup, naming the setting.
 // The settings that have it ran their default on a bad value before the
@@ -51,7 +54,7 @@ type Static struct {
 	ConnectorID string `key:"connectorID"         env:"TRAVERSAL_CONNECTOR_ID"          required:"true" show:"plain"`
 	// TraversalControllerURL is the edge controller's URL. Tunnels and the
 	// config fetch go there.
-	TraversalControllerURL string `key:"controllerURL"       env:"TRAVERSAL_CONTROLLER_URL"        required:"true" show:"plain"`
+	TraversalControllerURL string `key:"controllerURL"       env:"TRAVERSAL_CONTROLLER_URL"        required:"true" show:"url"`
 	// TraversalControllerConnectTo is a curl --connect-to-style override that
 	// changes only the TCP socket destination for controller connections. The
 	// logical URL remains the source of the scheme, HTTP authority, path, TLS
@@ -235,8 +238,7 @@ type Runtime struct {
 	// its client reopens it. 0 is no limit.
 	UncoveredStreamMaxLifetime time.Duration `key:"redaction.uncoveredStreamMaxLifetime" env:"TRAVERSAL_UNCOVERED_STREAM_MAX_LIFETIME" default:"15m"  min:"0s"  ota:"override" show:"plain"`
 	// RedactionRules are the rules responses are redacted by, from the rules
-	// file REDACTION_RULES_FILE names (redact.Rules.UnmarshalText). Unset,
-	// there are none.
+	// file REDACTION_RULES_FILE names (redact.Rules.UnmarshalText).
 	RedactionRules redact.Rules `key:"redaction.rules"                      env:"REDACTION_RULES_FILE"                                             ota:"override" show:"plain"                               file:"true"`
 	// RedactionReloadInterval is how often files settings are read from, such
 	// as the rules file, are read again.

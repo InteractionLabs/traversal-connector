@@ -9,6 +9,7 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/joho/godotenv"
 	"go.opentelemetry.io/otel"
@@ -40,7 +41,9 @@ type Config struct {
 	fetch *overrides.Fetcher
 
 	// mu guards syncState after load sets it: the sync goroutine writes it,
-	// and the refused gauge reads it.
+	// and the refused gauge and Describe read it. The sync goroutine stores
+	// runtime under it too, so a report pairs the Runtime settings with the
+	// state they were built from.
 	mu sync.Mutex
 	// syncState is what sync knows of the settings' inputs.
 	syncState syncState
@@ -88,8 +91,9 @@ func Load(ctx context.Context) (*Config, error) {
 // could undo a fix or drop redaction rules. It does not start sync.
 func load(ctx context.Context, getenv func(string) string) (*Config, error) {
 	var (
-		fetch *overrides.Fetcher
-		o     overrides.File
+		fetch     *overrides.Fetcher
+		o         overrides.File
+		fetchedAt time.Time
 	)
 	// The local settings must build on their own: the fetch needs some of
 	// them, such as the controller URL.
@@ -106,6 +110,7 @@ func load(ctx context.Context, getenv func(string) string) (*Config, error) {
 			return nil, fmt.Errorf("fetch config overrides: %w "+
 				"(TRAVERSAL_CONFIG_ENABLED=false starts without them)", err)
 		}
+		fetchedAt = fetch.LastSuccess()
 		logOverrides(ctx, o)
 		in = read(getenv, o)
 		if b, err = build(in); err != nil {
@@ -116,7 +121,8 @@ func load(ctx context.Context, getenv func(string) string) (*Config, error) {
 	logWarnings(ctx, b.warnings)
 	c := New(b.static, b.runtime)
 	c.getenv, c.fetch = getenv, fetch
-	c.syncState = syncState{latest: in, applied: in, overrides: o}
+	c.syncState = syncState{latest: in, applied: in, overrides: o,
+		appliedRevision: o.Revision, pending: b.static, fetchedAt: fetchedAt}
 
 	err = otlp.NewObservableGauge(otel.Meter(instrumentationName), telemetry.MetricConfigRefused,
 		func() int64 {

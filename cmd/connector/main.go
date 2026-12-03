@@ -90,7 +90,7 @@ func main() {
 	slog.InfoContext(ctx, "traversal connector service starting",
 		"version", version.Version,
 		"commit", version.Commit,
-		"controller_logical_url", cfg.Static.TraversalControllerURL,
+		"controller_logical_url", config.WithoutCredentials(cfg.Static.TraversalControllerURL),
 		"controller_logical_authority", logicalAuthority(cfg.Static.TraversalControllerURL),
 		"controller_effective_address", effectiveAddress(
 			cfg.Static.TraversalControllerConnectTo, cfg.Static.TraversalControllerURL,
@@ -179,10 +179,7 @@ func parseOTLPEgressProxyURL(raw string) *url.URL {
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil {
-		slog.Error(
-			"invalid EGRESS_PROXY_URL for OTLP, exporters will dial direct",
-			"egress_proxy_url", raw, "error", err,
-		)
+		slog.Error("invalid EGRESS_PROXY_URL for OTLP, exporters will dial direct")
 		return nil
 	}
 	return parsed
