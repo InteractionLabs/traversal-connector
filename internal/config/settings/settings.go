@@ -1,7 +1,7 @@
 // Package settings defines the connector's settings: every one is a field of
 // Static or Runtime, below. Derive computes the ones that come from others,
-// and Check refuses settings that cannot work. Package config reads them from
-// the environment, and keeps them current.
+// and Check refuses settings that cannot work. Package config reads them,
+// from the environment and Traversal's overrides, and keeps them current.
 package settings
 
 import (
@@ -18,10 +18,11 @@ import (
 //     has one, such as pipes.idleTimeout. Keys are a contract with the
 //     control plane: renaming one orphans any override set under the old name.
 //   - env: the environment variable it is read from; with several, the first
-//     one set wins.
+//     one set wins. Without one, only an override sets it.
 //   - file:"true": the environment variable names a file, and the file's
 //     contents are the value. The file is read again every
-//     redaction.reloadInterval, and a change applies as any other would.
+//     redaction.reloadInterval, and a change applies as any other would. An
+//     override holds the contents.
 //   - default: its value when unset. min and max bound it, in its own units.
 //     A type with an UnmarshalText method reads its own value.
 //   - required: startup fails when it is unset.
@@ -168,6 +169,12 @@ type Static struct {
 	// and the decoded size limit in memory.
 	MaxConcurrentRedactions int64 `key:"redaction.maxConcurrent" env:"TRAVERSAL_REDACTION_MAX_CONCURRENT" default:"8" min:"1" max:"1024" ota:"override"`
 
+	// Config overrides.
+
+	// ConfigEnabled turns on fetching Traversal's overrides of these settings
+	// (package config). It is the customer's off switch.
+	ConfigEnabled bool `key:"configUpdates.enabled" env:"TRAVERSAL_CONFIG_ENABLED" default:"false"`
+
 	// Kubernetes and the Go runtime.
 
 	// MemoryLimitBytes is the pod's memory limit. Go's garbage collector is
@@ -233,4 +240,7 @@ type Runtime struct {
 	// RedactionReloadInterval is how often files settings are read from, such
 	// as the rules file, are read again.
 	RedactionReloadInterval time.Duration `key:"redaction.reloadInterval"             env:"REDACTION_RELOAD_INTERVAL"               default:"10s"  min:"1ns" ota:"override"             invalid:"default"`
+	// ConfigRefreshInterval is how often overrides are fetched, plus up to
+	// 10% random delay. Only Traversal sets it.
+	ConfigRefreshInterval time.Duration `key:"configUpdates.refreshInterval"                                                      default:"30s"  min:"1ns" ota:"override" max:"24h"`
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"encoding"
 	"errors"
 	"fmt"
@@ -37,8 +38,9 @@ func fields(b *built) []field {
 
 // fill sets every setting in b from its input, or from its default when the
 // input is empty. A file that could not be read is an error. So is a value
-// that does not parse, unless the setting has invalid:"default": it then runs
-// its default, and ignored says why. A required setting unset is an error.
+// that does not parse, unless the setting has invalid:"default" and the value
+// is local: it then runs its default, and ignored says why. An override is
+// never lenient. A required setting unset is an error.
 func fill(b *built, in inputs) (ignored []error, _ error) {
 	var errs []error
 	for _, f := range fields(b) {
@@ -51,23 +53,36 @@ func fill(b *built, in inputs) (ignored []error, _ error) {
 			raw = f.tag.Get("default")
 		}
 		err := f.set(raw)
-		if err != nil && f.tag.Get("invalid") == "default" {
+		if err != nil && !in[f.key()].override && f.tag.Get("invalid") == "default" {
 			ignored = append(ignored, fmt.Errorf("%w; running its default", err))
 			err = f.set(f.tag.Get("default"))
 		}
 		if err != nil {
 			errs = append(errs, err)
 		} else if f.tag.Get("required") == "true" && raw == "" {
-			errs = append(errs, fmt.Errorf("%s is required", f.env()))
+			errs = append(errs, fmt.Errorf("%s is required", cmp.Or(f.env(), f.key())))
 		}
 	}
 	return ignored, errors.Join(errs...)
 }
 
-// key is the setting's name in reports.
+// key is the setting's name in reports and overrides.
 func (f field) key() string { return f.tag.Get("key") }
 
-// env is the setting's first environment variable, the one documented.
+// overridable is whether Traversal may override the setting.
+func (f field) overridable() bool { return f.tag.Get("ota") == "override" }
+
+// envs are the setting's environment variables; none for a setting only
+// an override sets.
+func (f field) envs() []string {
+	if f.tag.Get("env") == "" {
+		return nil
+	}
+	return strings.Split(f.tag.Get("env"), ",")
+}
+
+// env is the setting's first environment variable, the one documented; ""
+// when it has none.
 func (f field) env() string {
 	name, _, _ := strings.Cut(f.tag.Get("env"), ",")
 	return name
@@ -75,7 +90,7 @@ func (f field) env() string {
 
 // local is the first of the setting's environment variables that is set.
 func (f field) local(getenv func(string) string) string {
-	for name := range strings.SplitSeq(f.tag.Get("env"), ",") {
+	for _, name := range f.envs() {
 		if v := getenv(name); v != "" {
 			return v
 		}
@@ -139,6 +154,12 @@ func (f field) parseInt(raw string) (int64, error) {
 	return n, nil
 }
 
+// errorf is an error about the setting, naming it by its environment
+// variable and key, or by its key alone when it has no environment variable.
 func (f field) errorf(format string, args ...any) error {
-	return fmt.Errorf("%s (%s): %s", f.env(), f.key(), fmt.Sprintf(format, args...))
+	name := f.key()
+	if env := f.env(); env != "" {
+		name = env + " (" + name + ")"
+	}
+	return fmt.Errorf("%s: %s", name, fmt.Sprintf(format, args...))
 }

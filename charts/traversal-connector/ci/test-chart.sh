@@ -374,6 +374,17 @@ assert_render_fails local-disabled 'require redaction.enabled=true' \
 assert_render_fails local-multiple-sources 'requires exactly one source' \
   "${local_values[@]}" --set-string redaction.rulesContent=rules --set-string redaction.existingSecret=rules
 
+# Config overrides: on, the switch renders; off, it does not.
+assert_not_contains "$tmp_dir/direct.yaml" 'TRAVERSAL_CONFIG'
+render config-overrides "$fixtures/direct-export-values.yaml" --set configUpdates.enabled=true
+assert_contains "$tmp_dir/config-overrides.yaml" $'            - name: TRAVERSAL_CONFIG_ENABLED\n              value: "true"'
+assert_render_fails config-boolean 'configUpdates.enabled must be a boolean' "${common[@]}" --set-string configUpdates.enabled=false
+# With local rules too, both render: an override of the rules replaces them.
+render overrides-and-local "$fixtures/direct-export-values.yaml" --set configUpdates.enabled=true \
+  --set redaction.enabled=true --set-string redaction.rulesContent=rules
+assert_contains "$tmp_dir/overrides-and-local.yaml" 'name: TRAVERSAL_CONFIG_ENABLED'
+assert_contains "$tmp_dir/overrides-and-local.yaml" 'name: REDACTION_RULES_FILE'
+
 # Tunnels: each set pipes value becomes its setting; unset, none renders.
 assert_not_contains "$tmp_dir/direct.yaml" 'TRAVERSAL_PIPES'
 assert_not_contains "$tmp_dir/direct.yaml" 'MAX_TUNNELS_ALLOWED'

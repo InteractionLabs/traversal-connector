@@ -5,6 +5,9 @@
 {{- $controllerTLSDir := include "traversal-connector.controllerTLSDir" . -}}
 {{- $upstreamTLSDir := "/etc/traversal-tls/upstream" -}}
 {{- $redactionEnabled := include "traversal-connector.redactionEnabled" . -}}
+{{- if not (kindIs "bool" .Values.configUpdates.enabled) -}}
+{{- fail "configUpdates.enabled must be a boolean" -}}
+{{- end -}}
 {{- $sidecar := .Values.otel.sidecar -}}
 {{- /* Any non-bool — a quoted "false", a --set-string, a null — is truthy to
        Helm, so an unguarded read would silence telemetry while the values file
@@ -301,6 +304,10 @@ spec:
             {{- with .Values.upstreamTLS.caFile }}
             - name: UPSTREAM_TLS_CA_FILE
               value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.configUpdates.enabled }}
+            - name: TRAVERSAL_CONFIG_ENABLED
+              value: "true"
             {{- end }}
             {{- if $redactionEnabled }}
             - name: REDACTION_RULES_FILE
