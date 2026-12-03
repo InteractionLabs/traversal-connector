@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding"
 	"reflect"
 	"strings"
 	"testing"
@@ -8,7 +9,8 @@ import (
 
 // TestSettingsTable: every setting has a key and an environment variable,
 // none shared, a default that is valid, and tags package config knows; every
-// Runtime setting is overridable.
+// Runtime setting is overridable; and the report can write every value it
+// shows as text (field.text).
 func TestSettingsTable(t *testing.T) {
 	var b built
 	keys, envs := map[string]bool{}, map[string]bool{}
@@ -47,6 +49,15 @@ func TestSettingsTable(t *testing.T) {
 		}
 		if show := f.tag.Get("show"); show != "" && show != "secret" && show != "url" {
 			t.Errorf("%s: unknown show %q", key, show)
+		}
+		_, writes := f.value.Interface().(encoding.TextMarshaler)
+		switch f.value.Kind() {
+		case reflect.String, reflect.Bool, reflect.Int, reflect.Int64:
+		default:
+			if !writes && f.tag.Get("show") != "secret" {
+				t.Errorf("%s: a report would print its type's insides: give the type a "+
+					"MarshalText method, or the setting show:\"secret\"", key)
+			}
 		}
 		if ota := f.tag.Get("ota"); ota != "" && ota != "override" {
 			t.Errorf("%s: unknown ota %q", key, ota)

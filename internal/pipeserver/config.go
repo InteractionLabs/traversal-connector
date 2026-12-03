@@ -61,6 +61,7 @@ func New(cfg *config.Config, ready http.Handler) (*Tunnels, error) {
 		Ready:       ready,
 		MaxPipes:    s.MaxPipes,
 		Runtime:     cfg.Runtime,
+		Describe:    cfg.Describe,
 	}
 	pod, _ := os.Hostname() // the pod's name in Kubernetes; empty is left out
 	t := &Tunnels{

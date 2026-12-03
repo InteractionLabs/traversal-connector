@@ -430,7 +430,7 @@ func TestReload_Refused(t *testing.T) {
 	} {
 		step.do()
 		s.apply(t.Context())
-		if got := s.refused.Load(); got != step.refused {
+		if got := s.refused; got != step.refused {
 			t.Fatalf("%s: refused = %v, want %v", step.name, got, step.refused)
 		}
 	}
