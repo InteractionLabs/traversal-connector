@@ -12,8 +12,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"slices"
+	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,8 +77,8 @@ func newHarness(t *testing.T, cfg *config.Config, dest string) *harness {
 	}
 	cert := h.tenant.Connector(t, "spiffe://traversal.com/tenant/"+org+"/acme",
 		time.Now().Add(time.Hour))
-	h.tunnels = &Tunnels{ConnectorID: connector, Count: 1, Kids: []string{"k"},
-		Server: &Server{ConnectorID: connector, Verifier: verifier, Upstream: up,
+	h.tunnels = &Tunnels{Hello: rawpipe.Hello{ConnectorID: connector, Kids: []string{"k"}},
+		Count: 1, Server: &Server{ConnectorID: connector, Verifier: verifier, Upstream: up,
 			Certificate: cert, MaxPipes: 16, metrics: testMetrics(t),
 			Runtime: cfg.Runtime,
 			Ready: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -175,8 +176,9 @@ func (u upstreamScheme) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // controller listens for a tunnel and points tunnels at itself. accept takes
-// the tunnel, checks its preface reports the tunnels' connector and trust,
-// and returns an HTTP/2 client on it, as the edge controller does.
+// the tunnel, checks its preface is the tunnels' Hello, less any fields
+// WritePreface leaves out, and returns an HTTP/2 client on it, as the edge
+// controller does.
 func controller(t *testing.T, tunnels *Tunnels) (accept func() *http.ClientConn) {
 	srv := httptest.NewTLSServer(nil)
 	t.Cleanup(srv.Close)
@@ -200,9 +202,11 @@ func controller(t *testing.T, tunnels *Tunnels) (accept func() *http.ClientConn)
 			t.Fatal(err)
 		}
 		h, err := rawpipe.ReadPreface(bufio.NewReader(c))
-		if err != nil || h.ConnectorID != connector || !slices.Equal(h.Roots, tunnels.Roots) ||
-			!slices.Equal(h.Kids, tunnels.Kids) {
-			t.Fatalf("preface %+v: %v", h, err)
+		var line strings.Builder
+		_ = rawpipe.WritePreface(&line, tunnels.Hello)
+		want, _ := rawpipe.ParsePreface(line.String())
+		if err != nil || !reflect.DeepEqual(h, want) {
+			t.Fatalf("preface %+v: %v; want %+v", h, err, want)
 		}
 		return h2Client(t, c)
 	}

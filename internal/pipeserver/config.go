@@ -12,10 +12,12 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/net/http/httpproxy"
 
 	"github.com/InteractionLabs/traversal-connector/connector-lib/capability"
@@ -25,6 +27,7 @@ import (
 	"github.com/InteractionLabs/traversal-connector/internal/config"
 	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 	"github.com/InteractionLabs/traversal-connector/internal/upstream"
+	"github.com/InteractionLabs/traversal-connector/internal/version"
 )
 
 // New builds the pipe side from cfg, or says why the connector cannot run
@@ -61,13 +64,20 @@ func New(cfg *config.Config, ready http.Handler) (*Tunnels, error) {
 		Runtime:     cfg.Runtime,
 	}
 	drain, drainSource := resolveDrainGrace(s)
+	pod, _ := os.Hostname() // the pod's name in Kubernetes; empty is left out
 	t := &Tunnels{
-		ConnectorID: s.ConnectorID,
-		Count:       s.TunnelCount,
-		Server:      server,
-		Roots:       trust.Roots,
-		Kids:        trust.Kids,
-		DrainGrace:  drain,
+		Hello: rawpipe.Hello{
+			ConnectorID: s.ConnectorID, Roots: trust.Roots, Kids: trust.Kids,
+			Version: version.Version, Commit: version.Commit, Pod: pod,
+			// New runs once per process, so a restarted pod reports a new one.
+			Boot: uuid.NewString(),
+		},
+		Count:      s.TunnelCount,
+		Server:     server,
+		DrainGrace: drain,
+	}
+	if omitted := t.Hello.Omitted(); len(omitted) > 0 {
+		slog.Warn("the tunnel preface leaves out fields it cannot carry", "fields", omitted)
 	}
 	server.Tunnels = t.Count
 	if t.TLS, t.Addr, err = tunnelTLS(s); err != nil {
