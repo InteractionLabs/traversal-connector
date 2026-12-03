@@ -16,10 +16,11 @@ type field struct {
 	live  bool
 }
 
-// fields are the settings in s and r.
-func fields(s *Static, r *Runtime) []field {
+// fields are the settings in s.
+func fields(s *Settings) []field {
 	var all []field
-	for _, v := range []reflect.Value{reflect.ValueOf(s).Elem(), reflect.ValueOf(r).Elem()} {
+	static, runtime := reflect.ValueOf(&s.Static).Elem(), reflect.ValueOf(&s.Runtime).Elem()
+	for _, v := range []reflect.Value{static, runtime} {
 		for i := range v.NumField() {
 			if tag := v.Type().Field(i).Tag; tag.Get("key") != "" {
 				all = append(all, field{tag, v.Field(i), v.Type() == reflect.TypeFor[Runtime]()})
@@ -29,20 +30,20 @@ func fields(s *Static, r *Runtime) []field {
 	return all
 }
 
-// fill sets every setting in s and r from getenv, or from its default when
-// unset. A value that does not parse is an error, unless the setting has
-// invalid:"default": it then runs its default, and ignored says why. A
+// fill sets every setting in s from its input, or from its default when the
+// input is empty. A value that does not parse is an error, unless the setting
+// has invalid:"default": it then runs its default, and ignored says why. A
 // required setting unset is an error.
-func fill(getenv func(string) string, s *Static, r *Runtime) (ignored []error, _ error) {
+func fill(s *Settings, in inputs) (ignored []error, _ error) {
 	var errs []error
-	for _, f := range fields(s, r) {
-		raw := f.local(getenv)
+	for _, f := range fields(s) {
+		raw := in[f.key()]
 		if raw == "" {
 			raw = f.tag.Get("default")
 		}
 		err := f.set(raw)
 		if err != nil && f.tag.Get("invalid") == "default" {
-			ignored = append(ignored, err)
+			ignored = append(ignored, fmt.Errorf("%w; running its default", err))
 			err = f.set(f.tag.Get("default"))
 		}
 		if err != nil {
@@ -53,6 +54,9 @@ func fill(getenv func(string) string, s *Static, r *Runtime) (ignored []error, _
 	}
 	return ignored, errors.Join(errs...)
 }
+
+// key is the setting's name in reports.
+func (f field) key() string { return f.tag.Get("key") }
 
 // env is the setting's first environment variable, the one documented.
 func (f field) env() string {
@@ -121,5 +125,5 @@ func (f field) parseInt(raw string) (int64, error) {
 }
 
 func (f field) errorf(format string, args ...any) error {
-	return fmt.Errorf("%s (%s): %s", f.env(), f.tag.Get("key"), fmt.Sprintf(format, args...))
+	return fmt.Errorf("%s (%s): %s", f.env(), f.key(), fmt.Sprintf(format, args...))
 }

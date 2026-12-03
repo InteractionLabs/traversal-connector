@@ -48,20 +48,12 @@ func Load() (*Config, error) {
 		slog.Debug("no ./.env file loaded", "error", err)
 	}
 
-	var s Static
-	var r Runtime
-	ignored, err := fill(os.Getenv, &s, &r)
+	s, warnings, err := build(read(os.Getenv))
 	if err != nil {
 		return nil, err
 	}
-	if err := derive(&s); err != nil {
-		return nil, err
+	for _, w := range warnings {
+		slog.Warn("config warning", "warning", w)
 	}
-	if err := check(s); err != nil {
-		return nil, err
-	}
-	for _, err := range ignored {
-		slog.Warn("invalid setting ignored; running its default", "error", err)
-	}
-	return New(s, r), nil
+	return New(s.Static, s.Runtime), nil
 }

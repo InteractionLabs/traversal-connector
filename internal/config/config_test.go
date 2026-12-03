@@ -376,24 +376,19 @@ func TestLoad_InvalidValuesRunDefault(t *testing.T) {
 			if _, err := Load(); err != nil {
 				t.Fatalf("Load() returned error: %v", err)
 			}
-			var s Static
-			var r Runtime
-			ignored, _ := fill(func(name string) string {
+			var s Settings
+			ignored, _ := fill(&s, read(func(name string) string {
 				return map[string]string{c.env: c.value}[name]
-			}, &s, &r)
+			}))
 			if len(ignored) != 1 ||
 				!strings.HasPrefix(ignored[0].Error(), c.env+" ("+c.key+"): ") ||
 				!strings.Contains(ignored[0].Error(), c.value) {
 				t.Fatalf("fill ignored %v, want %q refused", ignored, c.value)
 			}
-			var wantStatic Static
-			var wantRuntime Runtime
-			_, _ = fill(func(string) string { return "" }, &wantStatic, &wantRuntime)
-			if diff := cmp.Diff(wantStatic, s); diff != "" {
-				t.Errorf("Static is not the defaults (-want +got):\n%s", diff)
-			}
-			if diff := cmp.Diff(wantRuntime, r); diff != "" {
-				t.Errorf("Runtime is not the defaults (-want +got):\n%s", diff)
+			var want Settings
+			_, _ = fill(&want, inputs{})
+			if diff := cmp.Diff(want, s); diff != "" {
+				t.Errorf("not the defaults (-want +got):\n%s", diff)
 			}
 		})
 	}
@@ -1319,7 +1314,7 @@ func assertCertificateTrusted(t *testing.T, cert *x509.Certificate, roots *x509.
 
 // clearEnv unsets every variable a setting is read from.
 func clearEnv() {
-	for _, f := range fields(&Static{}, &Runtime{}) {
+	for _, f := range fields(&Settings{}) {
 		for name := range strings.SplitSeq(f.tag.Get("env"), ",") {
 			_ = os.Unsetenv(name)
 		}

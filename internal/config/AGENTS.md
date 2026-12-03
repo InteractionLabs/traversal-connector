@@ -13,7 +13,19 @@ Every setting is a field in `settings.go`, in one of two structs:
 - **`Static`** settings are read once, at startup, so a new value takes
   effect at the next restart.
 
+## How settings are built
+
+`build` (`build.go`) turns the text each setting is read from into settings.
+It parses each one as its tags say (`tags.go`), computes the derived ones
+(`derive`, in `derived.go`), then checks them all together (`check`, in
+`check.go`). It knows no setting by name, so adding a setting never changes
+it, or `Load`.
+
 ## Adding a setting
+
+1. Add a field to `Static` or `Runtime` in `settings.go`.
+2. If its value is computed from other settings, compute it in `derive`.
+3. If it must agree with other settings, check that in `check`.
 
 When adding a new setting, you must consider each of these tags.
 See `settings.go` for explanations of each.

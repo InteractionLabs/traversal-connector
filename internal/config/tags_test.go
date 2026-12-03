@@ -10,10 +10,9 @@ import (
 // none shared, a default that is valid, and tags the loader knows; every
 // Runtime setting is overridable.
 func TestSettingsTable(t *testing.T) {
-	var s Static
-	var r Runtime
+	var s Settings
 	keys, envs := map[string]bool{}, map[string]bool{}
-	for _, v := range []reflect.Value{reflect.ValueOf(&s).Elem(), reflect.ValueOf(&r).Elem()} {
+	for _, v := range []reflect.Value{reflect.ValueOf(&s.Static).Elem(), reflect.ValueOf(&s.Runtime).Elem()} {
 		for i := range v.NumField() {
 			sf := v.Type().Field(i)
 			if (sf.Tag.Get("key") == "") != (sf.Tag.Get("env") == "") {
@@ -21,7 +20,7 @@ func TestSettingsTable(t *testing.T) {
 			}
 		}
 	}
-	for _, f := range fields(&s, &r) {
+	for _, f := range fields(&s) {
 		key := f.tag.Get("key")
 		if keys[key] {
 			t.Errorf("key %s is used twice", key)
