@@ -16,7 +16,7 @@ import (
 // and its client reopens it. Other responses, and every response while no
 // rules exist, are untouched.
 func (c *Client) capStream(resp *http.Response) {
-	if c.streamCap <= 0 || !c.redactor.HasRules() {
+	if c.streamCap <= 0 || !c.rules.HasRules() {
 		return
 	}
 	mediaType := mediaTypeOf(resp.Header.Get(headerContentType))

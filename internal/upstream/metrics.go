@@ -10,6 +10,8 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/InteractionLabs/traversal-connector/connector-lib/connector"
+	otlp "github.com/InteractionLabs/traversal-connector/connector-lib/telemetry"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 	"github.com/InteractionLabs/traversal-connector/internal/telemetry"
 )
 
@@ -35,10 +37,12 @@ type metrics struct {
 	decodedSize metric.Int64Histogram
 }
 
-func newMetrics() (*metrics, error) {
+// newMetrics registers the client's metrics, among them a gauge of the
+// redaction rules in the live settings.
+func newMetrics(runtime func() *settings.Runtime) (*metrics, error) {
 	meter := otel.Meter(InstrumentationName)
 	var m metrics
-	var errs [5]error
+	var errs [6]error
 	m.requests, errs[0] = meter.Int64Counter(telemetry.MetricUpstreamRequestsTotal,
 		metric.WithDescription("Upstream HTTP requests, by status"))
 	m.latency, errs[1] = meter.Float64Histogram(telemetry.MetricUpstreamLatency,
@@ -52,6 +56,9 @@ func newMetrics() (*metrics, error) {
 	m.decodedSize, errs[4] = meter.Int64Histogram(telemetry.MetricDecodedResponseBodySize,
 		metric.WithDescription("Size of upstream response bodies after decoding, in bytes"),
 		metric.WithUnit(connector.UnitBytes))
+	errs[5] = otlp.NewObservableGauge(meter, telemetry.MetricConfigRuleCount,
+		func() int64 { return int64(runtime().RedactionRules.Len()) },
+		metric.WithDescription("Redaction rules in force"))
 	return &m, errors.Join(errs[:]...)
 }
 

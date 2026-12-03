@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding"
 	"errors"
 	"fmt"
 	"reflect"
@@ -35,13 +36,17 @@ func fields(b *built) []field {
 }
 
 // fill sets every setting in b from its input, or from its default when the
-// input is empty. A value that does not parse is an error, unless the setting
-// has invalid:"default": it then runs its default, and ignored says why. A
-// required setting unset is an error.
+// input is empty. A file that could not be read is an error. So is a value
+// that does not parse, unless the setting has invalid:"default": it then runs
+// its default, and ignored says why. A required setting unset is an error.
 func fill(b *built, in inputs) (ignored []error, _ error) {
 	var errs []error
 	for _, f := range fields(b) {
-		raw := in[f.key()]
+		if fileErr := in[f.key()].fileErr; fileErr != "" {
+			errs = append(errs, f.errorf("%s", fileErr))
+			continue
+		}
+		raw := in[f.key()].text
 		if raw == "" {
 			raw = f.tag.Get("default")
 		}
@@ -81,6 +86,12 @@ func (f field) local(getenv func(string) string) string {
 // set parses raw into the field; empty is the zero value.
 func (f field) set(raw string) error {
 	v := f.value
+	if u, ok := v.Addr().Interface().(encoding.TextUnmarshaler); ok && raw != "" {
+		if err := u.UnmarshalText([]byte(raw)); err != nil {
+			return f.errorf("%v", err)
+		}
+		return nil
+	}
 	switch {
 	case raw == "":
 		v.SetZero()

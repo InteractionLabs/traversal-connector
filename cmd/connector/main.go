@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -13,14 +12,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/InteractionLabs/traversal-connector/connector-lib/capability"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/logging"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/telemetry"
 	"github.com/InteractionLabs/traversal-connector/internal/client"
 	"github.com/InteractionLabs/traversal-connector/internal/config"
 	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 	"github.com/InteractionLabs/traversal-connector/internal/pipeserver"
-	"github.com/InteractionLabs/traversal-connector/internal/redact"
 	"github.com/InteractionLabs/traversal-connector/internal/router"
 )
 
@@ -30,7 +27,14 @@ const (
 )
 
 func main() {
-	cfg, loadErr := config.Load()
+	ctx, cancel := signal.NotifyContext(
+		context.Background(),
+		os.Interrupt, syscall.SIGTERM, syscall.SIGHUP,
+	)
+	defer cancel()
+
+	// Load keeps the live settings current until ctx is done.
+	cfg, loadErr := config.Load(ctx)
 	if loadErr != nil {
 		slog.Error("failed to load config", "error", loadErr)
 		os.Exit(1)
@@ -69,22 +73,10 @@ func main() {
 		)
 	}
 
-	ctx, cancel := signal.NotifyContext(
-		context.Background(),
-		os.Interrupt, syscall.SIGTERM, syscall.SIGHUP,
-	)
-	defer cancel()
-
-	redactor, err := startRedaction(ctx, cfg.Static)
-	if err != nil {
-		slog.Error("refusing to start unredacted", "error", err)
-		os.Exit(1)
-	}
-
 	// Probes answer with the tunnels' readiness, so the handler reads them
 	// once New has returned.
 	var tunnels *pipeserver.Tunnels
-	tunnels, err = pipeserver.New(cfg, redactor,
+	tunnels, err = pipeserver.New(cfg,
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			router.Readiness(tunnels).ServeHTTP(w, r)
 		}))
@@ -135,91 +127,6 @@ func setupTelemetry(cfg settings.Static, otlpTLS *tls.Config) (flush func(), err
 		Fallback:    localLogs,
 	})
 	return func() { flushTelemetry(shutdownContextTimeout) }, err
-}
-
-// startRedaction loads the redaction rules and keeps them current until ctx
-// is done. It uses one source, never a merge of two:
-//
-//  1. Traversal's config endpoint (TRAVERSAL_CONFIG_ENABLED), when its first
-//     fetch succeeds;
-//  2. else the local file (REDACTION_RULES_FILE), when one is set;
-//  3. else no rules.
-//
-// A connector configured for OTA alone whose first fetch fails does not
-// start: it would forward unredacted. With a file to fall back to, it runs on
-// the file's rules instead and does not poll OTA.
-func startRedaction(ctx context.Context, cfg settings.Static) (*redact.Redactor, error) {
-	redactor := redact.NewRedactor()
-	if cfg.ConfigEnabled {
-		err := startRemoteRedaction(ctx, cfg, redactor)
-		if err == nil {
-			return redactor, nil
-		}
-		var fatal *fatalConfigError
-		if cfg.RedactionRulesFile == "" || errors.As(err, &fatal) {
-			return nil, fmt.Errorf("initial remote config: %w", err)
-		}
-		slog.Warn("remote redaction config unavailable; using local redaction rules",
-			"error", err, "path", cfg.RedactionRulesFile)
-	}
-	if cfg.RedactionRulesFile != "" {
-		loader := redact.NewFileLoader(
-			cfg.RedactionRulesFile, redactor, cfg.RedactionReloadInterval,
-		)
-		if err := loader.LoadInitial(); err != nil {
-			return nil, fmt.Errorf("local redaction rules: %w", err)
-		}
-		go func() {
-			if err := loader.Run(ctx); err != nil {
-				slog.Error("local redaction reload failed; exiting", "error", err)
-				os.Exit(1)
-			}
-		}()
-	}
-	return redactor, nil
-}
-
-// fatalConfigError is an OTA misconfiguration (an unparseable key bundle):
-// the connector refuses to start rather than fall back to local rules.
-type fatalConfigError struct{ err error }
-
-func (e *fatalConfigError) Error() string { return e.err.Error() }
-func (e *fatalConfigError) Unwrap() error { return e.err }
-
-// startRemoteRedaction loads the first config from Traversal's config
-// endpoint into redactor and, if it loaded, keeps it current.
-func startRemoteRedaction(
-	ctx context.Context,
-	cfg settings.Static,
-	redactor *redact.Redactor,
-) error {
-	httpClient, err := client.NewConfigHTTPClient(cfg)
-	if err != nil {
-		return fmt.Errorf("config transport: %w", err)
-	}
-	endpoint, err := cfg.ConfigURL()
-	if err != nil {
-		return fmt.Errorf("config endpoint: %w", err)
-	}
-	loader, err := redact.NewRemoteLoader(httpClient, endpoint, redactor, cfg.ConfigRefreshInterval)
-	if err != nil {
-		return err
-	}
-	if raw := cfg.ConfigSigningKeys; raw != "" {
-		// Installed keys: only configs Traversal signed for this connector
-		// apply. A bundle that does not parse is a misconfiguration, so it
-		// refuses to start rather than fall back.
-		keys, keysErr := capability.ParseKeys([]byte(settings.DecodePEM(raw)))
-		if keysErr != nil {
-			return &fatalConfigError{fmt.Errorf("TRAVERSAL_CONFIG_KEYS: %w", keysErr)}
-		}
-		loader.RequireSignature(cfg.ConnectorID, keys)
-	}
-	if err := loader.LoadInitial(ctx); err != nil {
-		return err
-	}
-	go loader.Run(ctx)
-	return nil
 }
 
 // serveProbes serves /healthz and /readyz on HTTP_PORT, and returns what

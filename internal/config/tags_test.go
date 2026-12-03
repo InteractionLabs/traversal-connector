@@ -54,5 +54,8 @@ func TestSettingsTable(t *testing.T) {
 		if invalid := f.tag.Get("invalid"); invalid != "" && invalid != "default" {
 			t.Errorf("%s: unknown invalid %q", key, invalid)
 		}
+		if file := f.tag.Get("file"); file != "" && file != "true" {
+			t.Errorf("%s: unknown file %q", key, file)
+		}
 	}
 }

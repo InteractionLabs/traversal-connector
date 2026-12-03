@@ -1,13 +1,14 @@
 // Package settings defines the connector's settings: every one is a field of
 // Static or Runtime, below. Derive computes the ones that come from others,
 // and Check refuses settings that cannot work. Package config reads them from
-// the environment.
+// the environment, and keeps them current.
 package settings
 
 import (
 	"time"
 
 	"github.com/InteractionLabs/traversal-connector/connector-lib/env"
+	"github.com/InteractionLabs/traversal-connector/internal/redact"
 )
 
 // The fields of Static and Runtime are the connector's settings. Each one's
@@ -18,7 +19,11 @@ import (
 //     control plane: renaming one orphans any override set under the old name.
 //   - env: the environment variable it is read from; with several, the first
 //     one set wins.
+//   - file:"true": the environment variable names a file, and the file's
+//     contents are the value. The file is read again every
+//     redaction.reloadInterval, and a change applies as any other would.
 //   - default: its value when unset. min and max bound it, in its own units.
+//     A type with an UnmarshalText method reads its own value.
 //   - required: startup fails when it is unset.
 //   - ota:"override": Traversal may override it. Without it, it is locked.
 //   - show:"secret": reported only as set or unset. show:"url": reported with
@@ -161,24 +166,7 @@ type Static struct {
 	// MaxConcurrentRedactions is how many covered responses one pod buffers
 	// and redacts at once. Each may hold the response size limit on the wire
 	// and the decoded size limit in memory.
-	MaxConcurrentRedactions int64 `key:"redaction.maxConcurrent"  env:"TRAVERSAL_REDACTION_MAX_CONCURRENT" default:"8"   min:"1"   max:"1024" ota:"override"`
-	// RedactionRulesFile is the local TOML rules file: used on its own, or,
-	// with ConfigEnabled, only when the first remote fetch fails.
-	RedactionRulesFile string `key:"redaction.rulesFile"      env:"REDACTION_RULES_FILE"`
-	// RedactionReloadInterval is how often the local rules file is re-read.
-	RedactionReloadInterval time.Duration `key:"redaction.reloadInterval" env:"REDACTION_RELOAD_INTERVAL"          default:"10s" min:"1ns"            ota:"override" invalid:"default"`
-
-	// Remote config.
-
-	// ConfigEnabled turns on fetching config from Traversal. It is the
-	// customer's off switch.
-	ConfigEnabled bool `key:"configUpdates.enabled"         env:"TRAVERSAL_CONFIG_ENABLED"          default:"false"`
-	// ConfigRefreshInterval is how often remote config is fetched, plus up to
-	// 10% random delay.
-	ConfigRefreshInterval time.Duration `key:"configUpdates.refreshInterval" env:"TRAVERSAL_CONFIG_REFRESH_INTERVAL" default:"30s"   min:"1ns" max:"24h" ota:"override" invalid:"default"`
-	// ConfigSigningKeys, when set, are the keys remote config must be signed
-	// with.
-	ConfigSigningKeys string `key:"configUpdates.signingKeys"     env:"TRAVERSAL_CONFIG_KEYS"                                                                                  show:"secret"`
+	MaxConcurrentRedactions int64 `key:"redaction.maxConcurrent" env:"TRAVERSAL_REDACTION_MAX_CONCURRENT" default:"8" min:"1" max:"1024" ota:"override"`
 
 	// Kubernetes and the Go runtime.
 
@@ -189,40 +177,48 @@ type Static struct {
 	GoMemLimit string `key:"goMemLimit"       env:"GOMEMLIMIT"`
 }
 
-// Runtime settings are read where they are used, once per pipe or request,
-// so a new value applies to the next one. Every Runtime setting is
+// Runtime settings are read where they are used, such as once per pipe or
+// request, so a new value applies to the next one. Every Runtime setting is
 // overridable.
 type Runtime struct {
 	// PipeMaxLifetime closes a pipe after this long, even if it is busy. 0
 	// is no limit.
-	PipeMaxLifetime time.Duration `key:"pipes.maxLifetime"                    env:"TRAVERSAL_PIPES_MAX_LIFETIME"            default:"4h"   min:"0s" ota:"override"`
+	PipeMaxLifetime time.Duration `key:"pipes.maxLifetime"                    env:"TRAVERSAL_PIPES_MAX_LIFETIME"            default:"4h"   min:"0s"  ota:"override"`
 	// PipeIdleTimeout closes a pipe that has carried no request for this
 	// long. 0 is no limit.
-	PipeIdleTimeout time.Duration `key:"pipes.idleTimeout"                    env:"TRAVERSAL_PIPES_IDLE_TIMEOUT"            default:"15m"  min:"0s" ota:"override"`
+	PipeIdleTimeout time.Duration `key:"pipes.idleTimeout"                    env:"TRAVERSAL_PIPES_IDLE_TIMEOUT"            default:"15m"  min:"0s"  ota:"override"`
 	// PipeMaxStreams is how many requests one pipe carries at once.
-	PipeMaxStreams int `key:"pipes.pipeMaxStreams"                 env:"TRAVERSAL_PIPES_MAX_STREAMS"             default:"100"  min:"1"  ota:"override" max:"1000"`
+	PipeMaxStreams int `key:"pipes.pipeMaxStreams"                 env:"TRAVERSAL_PIPES_MAX_STREAMS"             default:"100"  min:"1"   ota:"override" max:"1000"`
 	// PipeStreamWindowKB and PipeConnectionWindowKB are a pipe's HTTP/2 flow
 	// control windows, for one request and for the whole pipe. They nest in
 	// the tunnel stream's own window, so a larger one only buffers more.
-	PipeStreamWindowKB     int `key:"pipes.pipeStreamWindowKB"             env:"TRAVERSAL_PIPES_STREAM_WINDOW_KB"        default:"256"  min:"1"  ota:"override" max:"16384"`
-	PipeConnectionWindowKB int `key:"pipes.pipeConnectionWindowKB"         env:"TRAVERSAL_PIPES_CONNECTION_WINDOW_KB"    default:"1024" min:"1"  ota:"override" max:"65536"`
+	PipeStreamWindowKB     int `key:"pipes.pipeStreamWindowKB"             env:"TRAVERSAL_PIPES_STREAM_WINDOW_KB"        default:"256"  min:"1"   ota:"override" max:"16384"`
+	PipeConnectionWindowKB int `key:"pipes.pipeConnectionWindowKB"         env:"TRAVERSAL_PIPES_CONNECTION_WINDOW_KB"    default:"1024" min:"1"   ota:"override" max:"65536"`
 	// MaxRequestBodySizeMB bounds a request body sent to a customer system.
 	// 0 or less is no limit.
-	MaxRequestBodySizeMB int64 `key:"maxRequestBodySizeMB"                 env:"MAX_REQUEST_BODY_SIZE_MB"                default:"32"            ota:"override"             invalid:"default"`
+	MaxRequestBodySizeMB int64 `key:"maxRequestBodySizeMB"                 env:"MAX_REQUEST_BODY_SIZE_MB"                default:"32"             ota:"override"             invalid:"default"`
 	// MaxResponseBodySizeMB bounds a response read from a customer system,
 	// before decoding, on every path. A buffered response is held whole in
 	// memory, so there is always a limit.
-	MaxResponseBodySizeMB int64 `key:"maxResponseBodySizeMB"                env:"MAX_RESPONSE_BODY_SIZE_MB"               default:"32"   min:"1"  ota:"override"             invalid:"default"`
+	MaxResponseBodySizeMB int64 `key:"maxResponseBodySizeMB"                env:"MAX_RESPONSE_BODY_SIZE_MB"               default:"32"   min:"1"   ota:"override"             invalid:"default"`
 	// MaxDecodedResponseBodySizeMB bounds how large a compressed response may
 	// grow when decoded to redact. It cannot be derived from the compressed
 	// length: gzip's size trailer is modulo 2^32 and written by the same
 	// upstream. A gzip body can expand by orders of magnitude, so the default
 	// is far above the wire limit's.
-	MaxDecodedResponseBodySizeMB int64 `key:"maxDecodedResponseBodySizeMB"         env:"MAX_DECODED_RESPONSE_BODY_SIZE_MB"       default:"256"  min:"1"  ota:"override"             invalid:"default"`
+	MaxDecodedResponseBodySizeMB int64 `key:"maxDecodedResponseBodySizeMB"         env:"MAX_DECODED_RESPONSE_BODY_SIZE_MB"       default:"256"  min:"1"   ota:"override"             invalid:"default"`
 	// UncoveredStreamMaxLifetime ends, while any redaction rules exist, a
 	// long-lived response (an event stream, a gRPC stream, an upgraded
 	// connection) from a host no rule covers. Coverage is decided when a
 	// request is sent, so a rule added later reaches such a stream only once
 	// its client reopens it. 0 is no limit.
-	UncoveredStreamMaxLifetime time.Duration `key:"redaction.uncoveredStreamMaxLifetime" env:"TRAVERSAL_UNCOVERED_STREAM_MAX_LIFETIME" default:"15m"  min:"0s" ota:"override"`
+	UncoveredStreamMaxLifetime time.Duration `key:"redaction.uncoveredStreamMaxLifetime" env:"TRAVERSAL_UNCOVERED_STREAM_MAX_LIFETIME" default:"15m"  min:"0s"  ota:"override"`
+	// RedactionRules are the rules responses are redacted by, from the rules
+	// file REDACTION_RULES_FILE names (redact.Rules.UnmarshalText). Unset,
+	// there are none. Rules can hold customer data, so they are never
+	// reported.
+	RedactionRules redact.Rules `key:"redaction.rules"                      env:"REDACTION_RULES_FILE"                                             ota:"override"                               file:"true" show:"secret"`
+	// RedactionReloadInterval is how often files settings are read from, such
+	// as the rules file, are read again.
+	RedactionReloadInterval time.Duration `key:"redaction.reloadInterval"             env:"REDACTION_RELOAD_INTERVAL"               default:"10s"  min:"1ns" ota:"override"             invalid:"default"`
 }

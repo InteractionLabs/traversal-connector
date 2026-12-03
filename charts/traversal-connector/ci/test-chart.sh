@@ -43,8 +43,6 @@ assert_contains "$tmp_dir/direct.yaml" 'value: "https://telemetry.example.invali
 assert_not_contains "$tmp_dir/direct.yaml" 'name: telemetry-sidecar'
 assert_not_contains "$tmp_dir/direct.yaml" 'redaction-rules'
 assert_not_contains "$tmp_dir/direct.yaml" 'REDACTION_RULES_FILE'
-assert_contains "$tmp_dir/direct.yaml" 'name: TRAVERSAL_CONFIG_ENABLED'
-assert_not_contains "$tmp_dir/direct.yaml" 'TRAVERSAL_CONFIG_ENDPOINT'
 assert_contains "$tmp_dir/direct.yaml" 'image: "traversalext/traversal-connector:dev"'
 assert_not_contains "$tmp_dir/direct.yaml" 'TRAVERSAL_CONTROLLER_CONNECT_TO'
 assert_not_contains "$tmp_dir/direct.yaml" 'OTEL_EXPORTER_OTLP_CONNECT_TO'
@@ -324,11 +322,11 @@ assert_render_fails proxy-tunnels-connect-to 'proxyURL cannot be combined with p
 assert_render_fails upstream-file-and-pem 'upstreamTLS.caFile cannot be combined' "${common[@]}" --set-string upstreamTLS.caFile=/ca.crt --set-string upstreamTLS.caPEM=pem
 assert_render_fails upstream-file-and-secret 'upstreamTLS.caFile cannot be combined' "${common[@]}" --set-string upstreamTLS.caFile=/ca.crt --set-string upstreamTLS.existingSecret=supplied-upstream-ca
 
-local_values=(-f "$fixtures/direct-export-values.yaml" --set configUpdates.enabled=false --set redaction.enabled=true)
+local_values=(-f "$fixtures/direct-export-values.yaml" --set redaction.enabled=true)
 for source in rulesContent existingConfigMap existingSecret; do
   scenario="local-$(printf '%s' "$source" | tr '[:upper:]' '[:lower:]')"
   render "$scenario" "$fixtures/direct-export-values.yaml" \
-    --set configUpdates.enabled=false --set redaction.enabled=true \
+    --set redaction.enabled=true \
     --set-string "redaction.$source=local-rules" --set-string redaction.reloadInterval=2s
   output="$tmp_dir/$scenario.yaml"
   assert_contains "$output" $'            - name: REDACTION_RULES_FILE\n              value: /etc/traversal/redaction-rules.toml'
@@ -336,7 +334,6 @@ for source in rulesContent existingConfigMap existingSecret; do
   assert_contains "$output" $'              mountPath: /etc/traversal\n              readOnly: true'
   assert_contains "$output" $'              - key: redaction-rules.toml\n                path: redaction-rules.toml'
   assert_not_contains "$output" 'subPath:'
-  assert_not_contains "$output" 'TRAVERSAL_CONFIG_ENABLED'
   if [[ "$source" == rulesContent ]]; then
     assert_contains "$output" $'  redaction-rules.toml: |\n    local-rules'
   else
@@ -358,7 +355,7 @@ render stream-cap "$fixtures/direct-export-values.yaml" --set-string redaction.u
 assert_contains "$tmp_dir/stream-cap.yaml" $'            - name: TRAVERSAL_UNCOVERED_STREAM_MAX_LIFETIME\n              value: "5m"'
 
 render local-legacy "$fixtures/direct-export-values.yaml" \
-  --set configUpdates.enabled=false --set-string redactionRules='rules=[]'
+  --set-string redactionRules='rules=[]'
 assert_contains "$tmp_dir/local-legacy.yaml" 'REDACTION_RULES_FILE'
 assert_contains "$tmp_dir/local-legacy.yaml" $'  redaction-rules.toml: |\n    rules=[]'
 
@@ -368,12 +365,6 @@ assert_render_fails local-disabled 'require redaction.enabled=true' \
   "${common[@]}" --set-string redaction.existingConfigMap=rules
 assert_render_fails local-multiple-sources 'requires exactly one source' \
   "${local_values[@]}" --set-string redaction.rulesContent=rules --set-string redaction.existingSecret=rules
-# Both: OTA first, the local rules as the fallback when its first fetch fails.
-# Both settings render.
-render both-sources "$fixtures/direct-export-values.yaml" --set redaction.enabled=true \
-  --set configUpdates.enabled=true --set-string redaction.rulesContent=rules
-assert_contains "$tmp_dir/both-sources.yaml" 'name: TRAVERSAL_CONFIG_ENABLED'
-assert_contains "$tmp_dir/both-sources.yaml" 'name: REDACTION_RULES_FILE'
 
 # Tunnels: each set pipes value becomes its setting; unset, none renders.
 assert_not_contains "$tmp_dir/direct.yaml" 'TRAVERSAL_PIPES'
@@ -433,21 +424,6 @@ assert_render_fails next-root-only 'pipes.trustedRoots.current or pipes.capabili
 assert_render_fails keys-without-issuer 'pipes.capabilityIssuer is required with pipes.capabilityKeys' \
   -f "$fixtures/direct-export-values.yaml" --set-string pipes.capabilityIssuer=
 
-# Config signing keys reach the connector only with OTA on.
-render config-signed "$fixtures/direct-export-values.yaml" --set configUpdates.enabled=true \
-  --set-string configUpdates.signingKeys=a2V5cw==
-assert_contains "$tmp_dir/config-signed.yaml" "$(printf '            - name: TRAVERSAL_CONFIG_KEYS\n              value: "a2V5cw=="')"
-render config-unsigned "$fixtures/direct-export-values.yaml" --set configUpdates.enabled=true
-assert_not_contains "$tmp_dir/config-unsigned.yaml" 'TRAVERSAL_CONFIG_KEYS'
-render config-keys-off "$fixtures/direct-export-values.yaml" --set configUpdates.enabled=false \
-  --set-string configUpdates.signingKeys=a2V5cw==
-assert_not_contains "$tmp_dir/config-keys-off.yaml" 'TRAVERSAL_CONFIG'
-
-render config-disabled "$fixtures/direct-export-values.yaml" --set configUpdates.enabled=false
-assert_not_contains "$tmp_dir/config-disabled.yaml" 'TRAVERSAL_CONFIG_ENABLED'
-assert_not_contains "$tmp_dir/config-disabled.yaml" 'REDACTION_RULES_FILE'
-assert_render_fails config-boolean 'configUpdates.enabled must be a boolean' "${common[@]}" --set-string configUpdates.enabled=false
-assert_render_fails config-override 'configUpdates.endpoint is no longer supported' "${common[@]}" --set-string configUpdates.endpoint=https://other.example.invalid
 
 # Every rendered container must satisfy the same security contract, including
 # the optional telemetry sidecar; its writable queue remains on its own volume.

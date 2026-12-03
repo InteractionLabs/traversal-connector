@@ -7,10 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"regexp"
 	"strings"
-	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -41,7 +39,7 @@ const defaultDefaultReplacement = "[REDACTED]"
 // pipe-delimited GetField convention documented in the spec (e.g. "body|message").
 const fieldPathSeparator = "|"
 
-// Rule is a single entry in the TOML rules file.
+// Rule is one redaction rule, as a rules file spells it.
 type Rule struct {
 	Name    string   `toml:"name"`
 	Type    ruleType `toml:"type"`
@@ -58,7 +56,7 @@ type Rule struct {
 	// Hosts is the allowlist of RE2 patterns matched against the request
 	// hostname (port stripped). The rule only fires when the hostname fully
 	// matches at least one pattern. A rule with no hosts covers every host, as
-	// in v0.9 (WarnHostless says so at load). Each pattern is anchored to the whole hostname, so
+	// in v0.9 (Rules.Warnings says so). Each pattern is anchored to the whole hostname, so
 	// ".*github.com" matches "api.github.com" and "github.com" but not
 	// "github.com.evil.com". Matching follows DNS rather than byte equality:
 	// patterns are case-insensitive and the hostname is compared without a
@@ -72,31 +70,14 @@ type Rule struct {
 	Hosts []string `toml:"hosts"`
 }
 
-// RulesFile is the top-level TOML document.
+// RulesFile is a rules file: a whole set of rules.
 type RulesFile struct {
+	// Version is optional metadata, unused.
 	Version string `toml:"version"`
 	// DefaultReplacement is the fallback replacement string for rules that
 	// omit replacement. When empty, "[REDACTED]" is used.
 	DefaultReplacement string `toml:"default_replacement"`
 	Rules              []Rule `toml:"rules"`
-}
-
-// WarnHostless logs, once per load, each rule that has no hosts. Such a rule
-// applies to every host, as it did in v0.9, so the connector buffers and
-// redacts every response it carries; one meant for a single destination with
-// its hosts forgotten costs that silently. It names the rule by its name (a
-// label the config author chose; local rules may leave it empty) and its
-// position, never by its pattern or replacement.
-func (f *RulesFile) WarnHostless(source string) {
-	for i := range f.Rules {
-		if len(f.Rules[i].Hosts) == 0 {
-			slog.Warn("redaction rule has no hosts, so it applies to every host and the "+
-				"connector buffers and redacts every response; add hosts to scope it, "+
-				`or hosts = [".*"] if every host is intended`,
-				"source", source, "rule", f.Rules[i].Name, "position", i+1,
-				"rules", len(f.Rules))
-		}
-	}
 }
 
 // compiledRule is a Rule with its regex pre-compiled and replacement as bytes.
@@ -193,9 +174,9 @@ func (cr *compiledRule) appliesToHost(host string) bool {
 // is the request hostname with the port stripped. Callers use it to skip the
 // whole redaction pipeline, including response decoding, on hosts no rule
 // targets.
-func (r *Redactor) HasRulesForHost(host string) bool {
+func (r Rules) HasRulesForHost(host string) bool {
 	canonical := canonicalHost(host)
-	rules := *r.rules.Load()
+	rules := r.rules
 	for i := range rules {
 		if rules[i].appliesToHost(canonical) {
 			return true
@@ -205,7 +186,7 @@ func (r *Redactor) HasRulesForHost(host string) bool {
 }
 
 // HasRules reports whether any rule is loaded, for any host.
-func (r *Redactor) HasRules() bool { return len(*r.rules.Load()) > 0 }
+func (r Rules) HasRules() bool { return len(r.rules) > 0 }
 
 // hasPathPrefixInSet reports whether field, or any of its pipe-delimited
 // ancestor paths, appears in set. "" never matches unless "" is in set.
@@ -225,77 +206,71 @@ func hasPathPrefixInSet(field string, set map[string]struct{}) bool {
 	return false
 }
 
-// Redactor holds a set of compiled redaction rules and applies them atomically.
-// The zero value is not usable; use NewRedactor.
-type Redactor struct {
-	rules   atomic.Pointer[[]compiledRule]
-	metrics *redactorMetrics
+// Rules is a compiled set of redaction rules. The zero value has none.
+//
+// Rules never changes once compiled, so a request that reads it once uses
+// the same rules from start to end. New rules are a new Rules.
+type Rules struct {
+	rules    []compiledRule
+	warnings []string
 }
 
-// NewRedactor returns a Redactor with an empty rule set.
-func NewRedactor() *Redactor {
-	metrics, err := initRedactorMetrics()
-	if err != nil {
-		slog.Warn("failed to initialize redactor metrics, continuing without metrics", "error", err)
-	}
-	r := &Redactor{metrics: metrics}
-	empty := make([]compiledRule, 0)
-	r.rules.Store(&empty)
-	return r
-}
-
-// Update compiles all rules from f and atomically replaces the current rule
-// set.
+// Compile checks and compiles the rules in f.
 //
 //   - Rules with type "regex" or "regex-structured-data" are compiled.
-//     Unsupported or omitted types reject the entire update, leaving the
-//     current rules unchanged.
+//     Unsupported or omitted types reject the whole set.
 //   - Each rule's replacement falls back to f.DefaultReplacement, which itself
 //     falls back to "[REDACTED]".
 //   - redact_fields / skip_fields are only meaningful on
-//     "regex-structured-data" rules; if set on a "regex" rule a warning is
-//     logged and the filters are ignored (since "regex" has no field concept).
-func (r *Redactor) Update(f *RulesFile) error {
-	compiled, err := compileRules(f)
+//     "regex-structured-data" rules; on a "regex" rule they are ignored, with
+//     a warning (since "regex" has no field concept).
+//
+// Its errors and warnings name a rule by its name and position, never by its
+// pattern, hosts or replacement, which can hold customer data.
+func Compile(f RulesFile) (Rules, error) {
+	compiled, warnings, err := compileRules(&f)
 	if err != nil {
-		return err
+		return Rules{}, err
 	}
-	r.rules.Store(&compiled)
-	return nil
+	return Rules{rules: compiled, warnings: warnings}, nil
 }
 
-// compileRules is shared by runtime updates and offline config validation.
-func compileRules(f *RulesFile) ([]compiledRule, error) {
+// Len is how many rules there are.
+func (r Rules) Len() int { return len(r.rules) }
+
+// Warnings are what compiling found that works but may not be what was
+// meant: a rule with no hosts, which applies to every host, so the connector
+// buffers and redacts every response; and field filters on a "regex" rule,
+// which ignores them.
+func (r Rules) Warnings() []string { return r.warnings }
+
+func compileRules(f *RulesFile) (_ []compiledRule, warnings []string, _ error) {
 	defaultReplacement := f.DefaultReplacement
 	if defaultReplacement == "" {
 		defaultReplacement = defaultDefaultReplacement
 	}
 
 	compiled := make([]compiledRule, 0, len(f.Rules))
-	for _, rule := range f.Rules {
+	for i, rule := range f.Rules {
 		structured := false
 		switch rule.Type {
 		case ruleTypeRegex:
 			if len(rule.RedactFields) > 0 || len(rule.SkipFields) > 0 {
-				slog.Warn(
-					"redaction rule has field filters but type is \"regex\"; filters are ignored — use \"regex-structured-data\" for per-field redaction",
-					"rule",
-					rule.Name,
-				)
+				warnings = append(warnings, fmt.Sprintf(`rule %d (%q) has field filters, `+
+					`which a "regex" rule ignores; use "regex-structured-data" for `+
+					`per-field redaction`, i+1, rule.Name))
 			}
 		case ruleTypeRegexStructured:
 			structured = true
 		default:
-			return nil, fmt.Errorf(
-				"rule %q: unsupported redaction rule type %q",
-				rule.Name,
-				rule.Type,
-			)
+			return nil, nil, fmt.Errorf("rule %d (%q): unsupported redaction rule type; "+
+				"use regex or regex-structured-data", i+1, rule.Name)
 		}
 
 		re, err := regexp.Compile(rule.Pattern)
 		if err != nil {
-			return nil, fmt.Errorf("rule %q: invalid pattern: %w", rule.Name, err)
+			return nil, nil, fmt.Errorf("rule %d (%q): pattern is not a valid RE2 expression",
+				i+1, rule.Name)
 		}
 
 		replacement := rule.Replacement
@@ -305,7 +280,13 @@ func compileRules(f *RulesFile) ([]compiledRule, error) {
 
 		hostMatchers, err := compileHostMatchers(rule.Hosts)
 		if err != nil {
-			return nil, fmt.Errorf("rule %q: %w", rule.Name, err)
+			return nil, nil, fmt.Errorf("rule %d (%q): %w", i+1, rule.Name, err)
+		}
+		if len(rule.Hosts) == 0 {
+			warnings = append(warnings, fmt.Sprintf(`rule %d (%q) has no hosts, so it `+
+				`applies to every host and the connector buffers and redacts every `+
+				`response; add hosts to scope it, or hosts = [".*"] if every host is `+
+				`intended`, i+1, rule.Name))
 		}
 
 		cr := compiledRule{
@@ -321,7 +302,7 @@ func compileRules(f *RulesFile) ([]compiledRule, error) {
 		}
 		compiled = append(compiled, cr)
 	}
-	return compiled, nil
+	return compiled, warnings, nil
 }
 
 // compileHostMatchers compiles each host pattern into a fully-anchored regexp
@@ -356,7 +337,7 @@ func compileHostMatchers(patterns []string) ([]*regexp.Regexp, error) {
 		// The documented contract is that a pattern carries no trailing dot.
 		m, err := regexp.Compile("^(?i:" + p + ")$")
 		if err != nil {
-			return nil, fmt.Errorf("invalid host pattern %q: %w", p, err)
+			return nil, errors.New("a host pattern is not a valid RE2 expression")
 		}
 		matchers = append(matchers, m)
 	}
@@ -392,8 +373,8 @@ func toFieldSet(fields []string) map[string]struct{} {
 // returned bytes.
 //
 // If there are no legacy rules the original slice is returned unchanged.
-func (r *Redactor) Apply(ctx context.Context, host string, src []byte) ([]byte, bool) {
-	rules := *r.rules.Load()
+func (r Rules) Apply(ctx context.Context, host string, src []byte) ([]byte, bool) {
+	rules := r.rules
 	if len(rules) == 0 {
 		return src, false
 	}
@@ -434,12 +415,12 @@ func (r *Redactor) Apply(ctx context.Context, host string, src []byte) ([]byte, 
 // anything else returns an error. Callers drop such a response rather than
 // falling back to Apply, since a byte-level pass cannot honor the field filters
 // that made the rule structured in the first place.
-func (r *Redactor) ApplyJSON(
+func (r Rules) ApplyJSON(
 	ctx context.Context,
 	host string,
 	src []byte,
 ) ([]byte, bool, error) {
-	rules := *r.rules.Load()
+	rules := r.rules
 	canonical := canonicalHost(host)
 	// Pre-filter to the structured rules in scope for this host so the host
 	// regexes run once per request rather than once per JSON node.
@@ -511,7 +492,7 @@ func jsonFaultAt(what string, err error) error {
 // redactValue runs every structured rule over v independently. Each rule's
 // scope is determined by its own redact_fields / skip_fields, so two rules
 // targeting different subtrees compose cleanly.
-func (r *Redactor) redactValue(
+func (r Rules) redactValue(
 	ctx context.Context,
 	v any,
 	fieldPath string,
@@ -544,7 +525,7 @@ func (r *Redactor) redactValue(
 // rewritten as a string (the redacted output is no longer a number); when it
 // doesn't, the original number is preserved unchanged. Booleans and null
 // pass through unchanged.
-func (r *Redactor) redactValueForRule(
+func (r Rules) redactValueForRule(
 	ctx context.Context,
 	v any,
 	fieldPath string,
@@ -616,7 +597,7 @@ func (r *Redactor) redactValueForRule(
 // from one carrying the whole redaction load. It counts applications, not
 // occurrences: one per body for a byte-level rule, one per field for a
 // structured rule.
-func (r *Redactor) applyOneRule(
+func (r Rules) applyOneRule(
 	ctx context.Context,
 	rule *compiledRule,
 	src []byte,
@@ -625,14 +606,14 @@ func (r *Redactor) applyOneRule(
 	start := time.Now()
 	out := rule.re.ReplaceAll(src, rule.replacement)
 	changed := !bytes.Equal(out, src)
-	if r.metrics != nil {
+	if m := ruleMetrics(); m != nil {
 		ruleAttr := metric.WithAttributes(attribute.String(attrRuleName, rule.name))
 		if inputLen > 0 {
 			latencyMs := float64(time.Since(start).Microseconds()) / 1000.0
-			r.metrics.latencyPerByte.Record(ctx, latencyMs/float64(inputLen), ruleAttr)
+			m.latencyPerByte.Record(ctx, latencyMs/float64(inputLen), ruleAttr)
 		}
 		if changed {
-			r.metrics.hitsTotal.Add(ctx, 1, ruleAttr)
+			m.hitsTotal.Add(ctx, 1, ruleAttr)
 		}
 	}
 	return out, changed
