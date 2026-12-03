@@ -17,7 +17,7 @@ import (
 // TestRedial: a tunnel the edge controller drops is redialed, and a drain
 // request gets a replacement at once while the old tunnel stays open.
 func TestRedial(t *testing.T) {
-	tunnels := &Tunnels{ConnectorID: connector, Count: 1,
+	tunnels := &Tunnels{Hello: rawpipe.Hello{ConnectorID: connector}, Count: 1,
 		Server: &Server{ConnectorID: connector, metrics: testMetrics(t)}}
 	accept := controller(t, tunnels)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -44,7 +44,7 @@ func TestRedial(t *testing.T) {
 // not grow the redial backoff, so a tunnel that then fails is redialed after
 // the initial 0.5-1 s, not the 4-8 s three earlier waits would have grown it to.
 func TestRedialAfterReplacements(t *testing.T) {
-	tunnels := &Tunnels{ConnectorID: connector, Count: 1,
+	tunnels := &Tunnels{Hello: rawpipe.Hello{ConnectorID: connector}, Count: 1,
 		Server: &Server{ConnectorID: connector, metrics: testMetrics(t)}}
 	accept := controller(t, tunnels)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -62,6 +62,19 @@ func TestRedialAfterReplacements(t *testing.T) {
 	}
 	_ = cc.Close() // a genuine failure
 	nextTunnel(t, accept, 1500*time.Millisecond)
+}
+
+// TestPrefaceNeverStopsATunnel: a preface field the line cannot carry is
+// left out, and the tunnel connects without it.
+func TestPrefaceNeverStopsATunnel(t *testing.T) {
+	tunnels := &Tunnels{Hello: rawpipe.Hello{ConnectorID: connector, Pod: "not a pod name",
+		Boot: "2f7c3a52-5b8e-4d49-9f1e-8d1c2b0a6e11"}, Count: 1,
+		Server: &Server{ConnectorID: connector, metrics: testMetrics(t)}}
+	accept := controller(t, tunnels) // checks the line is the one WritePreface makes
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	tunnels.Start(ctx)
+	nextTunnel(t, accept, 5*time.Second)
 }
 
 // nextTunnel is the next tunnel accept takes, failing t if none comes within.
@@ -99,7 +112,7 @@ func TestReady(t *testing.T) {
 // controller host through the proxy's CONNECT, with the proxy's credentials,
 // and TLS (the tunnel ALPN included) runs end to end inside it.
 func TestTunnelThroughProxy(t *testing.T) {
-	tunnels := &Tunnels{ConnectorID: connector, Count: 1,
+	tunnels := &Tunnels{Hello: rawpipe.Hello{ConnectorID: connector}, Count: 1,
 		Server: &Server{ConnectorID: connector, metrics: testMetrics(t)}}
 	accept := controller(t, tunnels)
 	target := tunnels.Addr
