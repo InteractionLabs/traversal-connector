@@ -107,11 +107,20 @@ func TestNew(t *testing.T) {
 		{name: "defaults", spiffeID: orgScoped, check: func(tunnels *Tunnels) string {
 			if tunnels.Count != 2 || tunnels.Addr != "edge.example.com:443" ||
 				tunnels.Server.MaxPipes != 200 || !slices.Equal(tunnels.Hello.Kids, []string{"k1"}) ||
-				len(tunnels.Hello.Roots) != 0 || tunnels.DrainGrace != 30*time.Second {
+				len(tunnels.Hello.Roots) != 0 || tunnels.DrainGrace != 30*time.Second ||
+				tunnels.Server.Describe == nil {
 				return "defaults not applied"
 			}
 			return ""
 		}},
+		{name: "telemetry disabled", spiffeID: orgScoped,
+			mutate: func(c *settings.Static) { c.DisableTelemetry = true },
+			check: func(tunnels *Tunnels) string {
+				if tunnels.Server.Describe != nil {
+					return "the settings report is served with telemetry disabled"
+				}
+				return ""
+			}},
 		{name: "connector-scoped certificate", spiffeID: orgScoped + "/connector/" + connector},
 		{name: "every setting", spiffeID: orgScoped, env: map[string]string{
 			"TRAVERSAL_PIPES_MAX": "10", "TRAVERSAL_TUNNELS_COUNT": "4",

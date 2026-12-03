@@ -41,18 +41,18 @@ const fieldPathSeparator = "|"
 
 // Rule is one redaction rule, as a rules file spells it.
 type Rule struct {
-	Name    string   `toml:"name"`
-	Type    ruleType `toml:"type"`
-	Pattern string   `toml:"pattern"`
+	Name    string   `toml:"name,omitzero"`
+	Type    ruleType `toml:"type,omitzero"`
+	Pattern string   `toml:"pattern,omitzero"`
 	// Replacement is optional. An empty Replacement falls back to the rules
 	// file's DefaultReplacement (which itself falls back to "[REDACTED]").
-	Replacement string `toml:"replacement"`
+	Replacement string `toml:"replacement,omitzero"`
 	// RedactFields is an optional allowlist of pipe-delimited field names.
 	// When set, the rule only runs against those fields on the per-field path.
-	RedactFields []string `toml:"redact_fields"`
+	RedactFields []string `toml:"redact_fields,omitzero"`
 	// SkipFields is an optional blocklist of pipe-delimited field names.
 	// When set, the rule never runs against those fields on the per-field path.
-	SkipFields []string `toml:"skip_fields"`
+	SkipFields []string `toml:"skip_fields,omitzero"`
 	// Hosts is the allowlist of RE2 patterns matched against the request
 	// hostname (port stripped). The rule only fires when the hostname fully
 	// matches at least one pattern. A rule with no hosts covers every host, as
@@ -67,17 +67,18 @@ type Rule struct {
 	// so a pattern covering one must be written in that form
 	// (xn--bcher-kva\.example, not bücher\.example). Patterns are regexes and
 	// are never converted in turn.
-	Hosts []string `toml:"hosts"`
+	Hosts []string `toml:"hosts,omitzero"`
 }
 
-// RulesFile is a rules file: a whole set of rules.
+// RulesFile is a rules file: a whole set of rules. Its fields, and Rule's,
+// are omitzero, so Rules.MarshalText writes only those that are set.
 type RulesFile struct {
 	// Version is optional metadata, unused.
-	Version string `toml:"version"`
+	Version string `toml:"version,omitzero"`
 	// DefaultReplacement is the fallback replacement string for rules that
 	// omit replacement. When empty, "[REDACTED]" is used.
-	DefaultReplacement string `toml:"default_replacement"`
-	Rules              []Rule `toml:"rules"`
+	DefaultReplacement string `toml:"default_replacement,omitzero"`
+	Rules              []Rule `toml:"rules,omitzero"`
 }
 
 // compiledRule is a Rule with its regex pre-compiled and replacement as bytes.
@@ -213,6 +214,8 @@ func hasPathPrefixInSet(field string, set map[string]struct{}) bool {
 type Rules struct {
 	rules    []compiledRule
 	warnings []string
+	// file is the rules file they were compiled from, for MarshalText.
+	file RulesFile
 }
 
 // Compile checks and compiles the rules in f.
@@ -231,7 +234,7 @@ func Compile(f RulesFile) (Rules, error) {
 	if err != nil {
 		return Rules{}, err
 	}
-	return Rules{rules: compiled, warnings: warnings}, nil
+	return Rules{rules: compiled, warnings: warnings, file: f}, nil
 }
 
 // Len is how many rules there are.
