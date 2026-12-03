@@ -19,6 +19,7 @@ import (
 
 	"github.com/InteractionLabs/traversal-connector/connector-lib/env"
 	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
+	"github.com/InteractionLabs/traversal-connector/internal/redact"
 )
 
 func ptrTo[T any](v T) *T { return &v }
@@ -80,8 +81,6 @@ func defaults() (settings.Static, settings.Runtime) {
 		TunnelCount:             2,
 		MaxPipes:                200,
 		MaxConcurrentRedactions: 8,
-		RedactionReloadInterval: 10 * time.Second,
-		ConfigRefreshInterval:   30 * time.Second,
 	}, settings.Runtime{
 		PipeMaxLifetime:              4 * time.Hour,
 		PipeIdleTimeout:              15 * time.Minute,
@@ -92,8 +91,13 @@ func defaults() (settings.Static, settings.Runtime) {
 		MaxResponseBodySizeMB:        32,
 		MaxDecodedResponseBodySizeMB: 256,
 		UncoveredStreamMaxLifetime:   15 * time.Minute,
+		RedactionReloadInterval:      10 * time.Second,
 	}
 }
+
+// sameRules compares compiled redaction rules by count, enough for tests
+// that check every other setting.
+var sameRules = cmp.Comparer(func(a, b redact.Rules) bool { return a.Len() == b.Len() })
 
 // setEnv is clearEnv, then minimalEnv with vars, until the test ends.
 func setEnv(t *testing.T, vars map[string]string) {
@@ -178,7 +182,7 @@ func TestLoad(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			setEnv(t, tt.env)
-			cfg, err := Load()
+			cfg, err := Load(t.Context())
 			if err != nil {
 				t.Fatalf("Load() returned error: %v", err)
 			}
@@ -189,7 +193,7 @@ func TestLoad(t *testing.T) {
 			if diff := cmp.Diff(wantStatic, cfg.Static); diff != "" {
 				t.Errorf("Load() Static mismatch (-want +got):\n%s", diff)
 			}
-			if diff := cmp.Diff(wantRuntime, *cfg.Runtime()); diff != "" {
+			if diff := cmp.Diff(wantRuntime, *cfg.Runtime(), sameRules); diff != "" {
 				t.Errorf("Load() Runtime mismatch (-want +got):\n%s", diff)
 			}
 		})
@@ -200,7 +204,7 @@ func TestLoad_RequiresEnvName(t *testing.T) {
 	clearEnv()
 	defer clearEnv()
 
-	if _, err := Load(); err == nil {
+	if _, err := Load(t.Context()); err == nil {
 		t.Fatal("Load() returned nil error when ENV_NAME is unset; expected an error")
 	}
 }
@@ -211,7 +215,7 @@ func TestLoad_RequiresTraversalControllerURL(t *testing.T) {
 
 	_ = os.Setenv("ENV_NAME", "test")
 
-	if _, err := Load(); err == nil {
+	if _, err := Load(t.Context()); err == nil {
 		t.Fatal(
 			"Load() returned nil error when TRAVERSAL_CONTROLLER_URL is unset; expected an error",
 		)
@@ -225,7 +229,7 @@ func TestLoad_RequiresConnectorID(t *testing.T) {
 	_ = os.Setenv("ENV_NAME", "test")
 	_ = os.Setenv("TRAVERSAL_CONTROLLER_URL", "http://localhost:9080")
 
-	if _, err := Load(); err == nil {
+	if _, err := Load(t.Context()); err == nil {
 		t.Fatal(
 			"Load() returned nil error when TRAVERSAL_CONNECTOR_ID is unset; expected an error",
 		)
@@ -239,7 +243,7 @@ func TestLoad_EnvFileMissing(t *testing.T) {
 	_ = os.Setenv("ENV_NAME", "test")
 	_ = os.Setenv("ENV_FILE", "/does/not/exist")
 
-	if _, err := Load(); err == nil {
+	if _, err := Load(t.Context()); err == nil {
 		t.Fatal(
 			"Load() returned nil error when ENV_FILE points at a missing path; expected an error",
 		)
@@ -257,7 +261,7 @@ func TestLoad_EnvFilePopulatesEnv(t *testing.T) {
 	}
 	_ = os.Setenv("ENV_FILE", tmp)
 
-	cfg, err := Load()
+	cfg, err := Load(t.Context())
 	if err != nil {
 		t.Fatalf("Load() returned error: %v", err)
 	}
@@ -306,7 +310,7 @@ func TestLoad_RequiresMTLSForHTTPS(t *testing.T) {
 			for k, v := range tt.envVars {
 				_ = os.Setenv(k, v)
 			}
-			if _, err := Load(); err == nil {
+			if _, err := Load(t.Context()); err == nil {
 				t.Fatal("Load() returned nil error; expected mTLS-required error")
 			}
 		})
@@ -322,7 +326,7 @@ func TestLoad_RejectsMalformedCert(t *testing.T) {
 	_ = os.Setenv("TLS_CERT_BASE64", "not a valid PEM")
 	_ = os.Setenv("TLS_KEY_BASE64", "also not valid")
 
-	if _, err := Load(); err == nil {
+	if _, err := Load(t.Context()); err == nil {
 		t.Fatal("Load() returned nil error for malformed cert; expected parse error")
 	}
 }
@@ -345,11 +349,10 @@ func TestLoad_InvalidValues(t *testing.T) {
 		{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS", "15", "terminationGracePeriodSeconds"},
 		{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS", "86401", "terminationGracePeriodSeconds"},
 		{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS", "abc", "terminationGracePeriodSeconds"},
-		{"TRAVERSAL_CONFIG_ENABLED", "on", "configUpdates.enabled"},
 	} {
 		t.Run(c.env+"="+c.value, func(t *testing.T) {
 			setEnv(t, map[string]string{c.env: c.value})
-			_, err := Load()
+			_, err := Load(t.Context())
 			if err == nil || !strings.HasPrefix(err.Error(), c.env+" ("+c.key+"): ") ||
 				!strings.Contains(err.Error(), c.value) {
 				t.Fatalf("Load() = %v, want an error naming %s and %q", err, c.env, c.value)
@@ -372,27 +375,22 @@ func TestLoad_InvalidValuesRunDefault(t *testing.T) {
 		{"MAX_DECODED_RESPONSE_BODY_SIZE_MB", "0", "maxDecodedResponseBodySizeMB"},
 		{"UPSTREAM_TLS_VERIFY", "yes", "upstreamTLS.verify"},
 		{"TRAVERSAL_DISABLE_TELEMETRY", "yes", "disableTelemetry"},
-		{"TRAVERSAL_CONFIG_REFRESH_INTERVAL", "often", "configUpdates.refreshInterval"},
-		{"TRAVERSAL_CONFIG_REFRESH_INTERVAL", "0s", "configUpdates.refreshInterval"},
-		{"TRAVERSAL_CONFIG_REFRESH_INTERVAL", "25h", "configUpdates.refreshInterval"},
 		{"REDACTION_RELOAD_INTERVAL", "typo", "redaction.reloadInterval"},
 	} {
 		t.Run(c.env+"="+c.value, func(t *testing.T) {
 			setEnv(t, map[string]string{c.env: c.value})
-			if _, err := Load(); err != nil {
+			if _, err := Load(t.Context()); err != nil {
 				t.Fatalf("Load() returned error: %v", err)
 			}
 			var got, want built
-			ignored, _ := fill(&got, read(func(name string) string {
-				return map[string]string{c.env: c.value}[name]
-			}))
+			ignored, _ := fill(&got, inputs{c.key: {text: c.value}})
 			if len(ignored) != 1 ||
 				!strings.HasPrefix(ignored[0].Error(), c.env+" ("+c.key+"): ") ||
 				!strings.Contains(ignored[0].Error(), c.value) {
 				t.Fatalf("fill ignored %v, want %q refused", ignored, c.value)
 			}
 			_, _ = fill(&want, inputs{})
-			if diff := cmp.Diff(want, got, cmp.AllowUnexported(built{})); diff != "" {
+			if diff := cmp.Diff(want, got, cmp.AllowUnexported(built{}), sameRules); diff != "" {
 				t.Errorf("not the defaults (-want +got):\n%s", diff)
 			}
 		})
@@ -408,7 +406,7 @@ func TestLoad_UncoveredStreamMaxLifetime(t *testing.T) {
 	}{{"", 15 * time.Minute}, {"5m", 5 * time.Minute}, {"0s", 0}} {
 		t.Run(c.value, func(t *testing.T) {
 			setEnv(t, map[string]string{"TRAVERSAL_UNCOVERED_STREAM_MAX_LIFETIME": c.value})
-			cfg, err := Load()
+			cfg, err := Load(t.Context())
 			if err != nil || cfg.Runtime().UncoveredStreamMaxLifetime != c.want {
 				t.Fatalf("Load() = %v; want %v", err, c.want)
 			}
@@ -431,7 +429,7 @@ func TestLoad_AcceptsHTTPInDev(t *testing.T) {
 				"TRAVERSAL_CONTROLLER_URL",
 				"http://"+host+":9080",
 			)
-			if _, err := Load(); err != nil {
+			if _, err := Load(t.Context()); err != nil {
 				t.Fatalf("Load() returned error for %s: %v", host, err)
 			}
 		})
@@ -451,7 +449,7 @@ func TestLoad_RejectsHTTPInProduction(t *testing.T) {
 				"TRAVERSAL_CONTROLLER_URL",
 				"http://"+host+":9080",
 			)
-			if _, err := Load(); err == nil {
+			if _, err := Load(t.Context()); err == nil {
 				t.Fatalf(
 					"Load() returned nil error for http://%s "+
 						"with ENV_LEVEL=production",
@@ -469,7 +467,7 @@ func TestLoad_RejectsUnsupportedScheme(t *testing.T) {
 	_ = os.Setenv("TRAVERSAL_CONNECTOR_ID", "connector-1")
 	_ = os.Setenv("TRAVERSAL_CONTROLLER_URL", "ftp://controller.example.com")
 
-	if _, err := Load(); err == nil {
+	if _, err := Load(t.Context()); err == nil {
 		t.Fatal("Load() returned nil error for unsupported scheme; expected error")
 	}
 }
@@ -510,7 +508,7 @@ func TestLoad_RequiresEveryOTLPEndpointInProduction(t *testing.T) {
 			setOTLPEndpoints("https://otlp.example.com:4317")
 			_ = os.Unsetenv(missing)
 
-			_, err := Load()
+			_, err := Load(t.Context())
 			if err == nil {
 				t.Fatalf("Load() returned nil error with %s unset", missing)
 			}
@@ -550,7 +548,7 @@ func TestLoad_RejectsUnusableOTLPEndpointInProduction(t *testing.T) {
 			setProductionEnv(t, certPEM, keyPEM)
 			setOTLPEndpoints(tt.endpoint)
 
-			_, err := Load()
+			_, err := Load(t.Context())
 			if err == nil {
 				t.Fatalf("Load() returned nil error for endpoint %q", tt.endpoint)
 			}
@@ -575,7 +573,7 @@ func TestLoad_RedactsCredentialsInOTLPEndpointError(t *testing.T) {
 	setProductionEnv(t, certPEM, keyPEM)
 	setOTLPEndpoints("http://user:supersecret@otlp.example.com:4317")
 
-	_, err := Load()
+	_, err := Load(t.Context())
 	if err == nil {
 		t.Fatal("Load() returned nil error for a cleartext endpoint")
 	}
@@ -606,7 +604,7 @@ func TestLoad_AcceptsLoopbackHTTPOTLPEndpointInProduction(t *testing.T) {
 			setProductionEnv(t, certPEM, keyPEM)
 			setOTLPEndpoints(endpoint)
 
-			cfg, err := Load()
+			cfg, err := Load(t.Context())
 			if err != nil {
 				t.Fatalf("Load() returned error for endpoint %q: %v", endpoint, err)
 			}
@@ -627,7 +625,7 @@ func TestLoad_AllowsMissingOTLPEndpointsInDev(t *testing.T) {
 	_ = os.Setenv("TRAVERSAL_CONNECTOR_ID", "connector-1")
 	_ = os.Setenv("TRAVERSAL_CONTROLLER_URL", "http://localhost:9080")
 
-	if _, err := Load(); err != nil {
+	if _, err := Load(t.Context()); err != nil {
 		t.Fatalf("Load() returned error with no endpoints in dev: %v", err)
 	}
 }
@@ -643,7 +641,7 @@ func TestLoad_DisableTelemetryDropsConfiguredEndpoints(t *testing.T) {
 	_ = os.Setenv("TRAVERSAL_DISABLE_TELEMETRY", "true")
 	_ = os.Setenv("OTEL_EXPORTER_OTLP_CONNECT_TO", "collector.internal:4317")
 
-	cfg, err := Load()
+	cfg, err := Load(t.Context())
 	if err != nil {
 		t.Fatalf("Load() returned error with telemetry disabled: %v", err)
 	}
@@ -676,7 +674,7 @@ func TestLoad_DisableTelemetryIgnoresInvalidOTLPConnectToAndProxyConflict(
 	_ = os.Setenv("OTEL_EXPORTER_OTLP_CONNECT_TO", "not-an-address")
 	_ = os.Setenv("EGRESS_PROXY_URL", "http://proxy.internal:3128")
 
-	cfg, err := Load()
+	cfg, err := Load(t.Context())
 	if err != nil {
 		t.Fatalf("Load() error: %v", err)
 	}
@@ -701,7 +699,7 @@ func TestLoad_ConnectToOverrides(t *testing.T) {
 			_ = os.Setenv("TRAVERSAL_CONNECTOR_ID", "connector-1")
 			_ = os.Setenv("TRAVERSAL_CONTROLLER_CONNECT_TO", address)
 			_ = os.Setenv("OTEL_EXPORTER_OTLP_CONNECT_TO", address)
-			cfg, err := Load()
+			cfg, err := Load(t.Context())
 			if err != nil {
 				t.Fatalf("Load() error: %v", err)
 			}
@@ -725,7 +723,7 @@ func TestLoad_ConnectToOverrides(t *testing.T) {
 			_ = os.Setenv("TRAVERSAL_CONTROLLER_URL", "http://localhost:9080")
 			_ = os.Setenv("TRAVERSAL_CONNECTOR_ID", "connector-1")
 			_ = os.Setenv("TRAVERSAL_CONTROLLER_CONNECT_TO", address)
-			_, err := Load()
+			_, err := Load(t.Context())
 			if err == nil || !strings.Contains(err.Error(), "TRAVERSAL_CONTROLLER_CONNECT_TO") {
 				t.Fatalf("Load() error = %v", err)
 			}
@@ -748,7 +746,7 @@ func TestLoad_RejectsProxyWithConnectToOverride(t *testing.T) {
 			_ = os.Setenv("TRAVERSAL_CONNECTOR_ID", "connector-1")
 			_ = os.Setenv("EGRESS_PROXY_URL", "http://proxy.internal:3128")
 			_ = os.Setenv(override, "route.internal:443")
-			_, err := Load()
+			_, err := Load(t.Context())
 			if err == nil || !strings.Contains(err.Error(), "EGRESS_PROXY_URL") ||
 				!strings.Contains(err.Error(), override) {
 				t.Fatalf("Load() error = %v", err)
@@ -815,7 +813,7 @@ func TestLoad_UpstreamTLSCASources(t *testing.T) {
 			for k, v := range tt.env {
 				_ = os.Setenv(k, v)
 			}
-			cfg, err := Load()
+			cfg, err := Load(t.Context())
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("Load() error = %v, want containing %q", err, tt.wantErr)
@@ -939,7 +937,7 @@ func TestLoad_TLSDirSources(t *testing.T) {
 				_ = os.Setenv(k, v)
 			}
 
-			cfg, err := Load()
+			cfg, err := Load(t.Context())
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("Load() error = %v, want containing %q", err, tt.wantErr)
@@ -996,7 +994,7 @@ func TestLoad_LegacyTLSEnvVars(t *testing.T) {
 				_ = os.Setenv("TLS_CA_BASE64", caPEM)
 			}
 
-			cfg, err := Load()
+			cfg, err := Load(t.Context())
 			if err != nil {
 				t.Fatalf("Load() error = %v", err)
 			}
@@ -1021,7 +1019,7 @@ func TestLoad_NoControllerTLSReportsNoLegacyVars(t *testing.T) {
 	_ = os.Setenv("ENV_LEVEL", "development")
 	_ = os.Setenv("TRAVERSAL_CONTROLLER_URL", "http://localhost:9080")
 
-	cfg, err := Load()
+	cfg, err := Load(t.Context())
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -1062,7 +1060,7 @@ func TestLoad_TLSDirKubeletLayout(t *testing.T) {
 	setOTLPEndpoints("https://otlp.example.com:4317")
 	_ = os.Setenv("TLS_DIR", dir)
 
-	cfg, err := Load()
+	cfg, err := Load(t.Context())
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -1095,7 +1093,7 @@ func TestLoad_TLSDirUnreadableKeyNamesFSGroup(t *testing.T) {
 	_ = os.Unsetenv("TLS_KEY_BASE64")
 	_ = os.Setenv("TLS_DIR", dir)
 
-	_, err := Load()
+	_, err := Load(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "fsGroup") {
 		t.Fatalf("Load() error = %v, want a permission error naming fsGroup", err)
 	}
@@ -1108,5 +1106,4 @@ func clearEnv() {
 			_ = os.Unsetenv(name)
 		}
 	}
-	_ = os.Unsetenv("TRAVERSAL_CONFIG_ENDPOINT")
 }

@@ -31,8 +31,8 @@ const connectivityTestTimeout = 10 * time.Second
 // When EgressProxyURL is set, three additional proxy-specific tests run first:
 //  1. Proxy TCP reachability  — plain TCP dial to the proxy
 //  2. Manual HTTP CONNECT + TLS — hand-rolled CONNECT tunnel, then TLS
-//  3. Go http.Transport + Proxy — uses Go's built-in proxy support
-//     (the mechanism the remote-config client uses)
+//  3. Go http.Transport + Proxy — a GET to the controller URL through Go's
+//     built-in proxy support
 //
 // Only the insecure direct-TLS test is fatal (returns error). All other
 // failures are logged as warnings so the service can still attempt to start.
@@ -352,7 +352,7 @@ func testManualCONNECT(
 }
 
 // ---------------------------------------------------------------------------
-// Test 3: Go http.Transport with Proxy (as the remote-config client uses)
+// Test 3: GET to the controller via Go's http.Transport with Proxy
 // ---------------------------------------------------------------------------
 
 func testHTTPTransportViaProxy(

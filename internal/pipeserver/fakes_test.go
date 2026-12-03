@@ -29,7 +29,6 @@ import (
 	"github.com/InteractionLabs/traversal-connector/internal/config"
 	"github.com/InteractionLabs/traversal-connector/internal/config/configtest"
 	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
-	"github.com/InteractionLabs/traversal-connector/internal/redact"
 	"github.com/InteractionLabs/traversal-connector/internal/upstream"
 )
 
@@ -52,7 +51,7 @@ type harness struct {
 	dest string
 }
 
-func newHarness(t *testing.T, cfg *config.Config, r *redact.Redactor, dest string) *harness {
+func newHarness(t *testing.T, cfg *config.Config, dest string) *harness {
 	t.Helper()
 	if cfg == nil {
 		cfg = configtest.New(func(s *settings.Static, r *settings.Runtime) {
@@ -61,9 +60,6 @@ func newHarness(t *testing.T, cfg *config.Config, r *redact.Redactor, dest strin
 			r.MaxResponseBodySizeMB = 1
 			r.MaxDecodedResponseBodySizeMB = 4
 		})
-	}
-	if r == nil {
-		r = redact.NewRedactor()
 	}
 	h := &harness{t: t, key: capabilitytest.Key("pipeserver"), tenant: rawpipetest.NewCA(t),
 		dest: dest}
@@ -74,7 +70,7 @@ func newHarness(t *testing.T, cfg *config.Config, r *redact.Redactor, dest strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	up, err := upstream.New(cfg, r, h.dial)
+	up, err := upstream.New(cfg, h.dial)
 	if err != nil {
 		t.Fatal(err)
 	}

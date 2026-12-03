@@ -24,7 +24,7 @@ import (
 // TestPipeRefusals: an open is refused before any TLS or dial for a bad
 // capability, the probe name on another port, and while draining.
 func TestPipeRefusals(t *testing.T) {
-	h := newHarness(t, nil, nil, "127.0.0.1:1")
+	h := newHarness(t, nil, "127.0.0.1:1")
 	refusal := func(authority, token string) rawpipe.Reason {
 		t.Helper()
 		_, err := rawpipe.Connect(t.Context(), h.cc, "tunnel", authority,
@@ -72,7 +72,7 @@ func TestPipeOpenedLog(t *testing.T) {
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	h := newHarness(t, nil, nil, "127.0.0.1:1")
+	h := newHarness(t, nil, "127.0.0.1:1")
 
 	// Verified, then refused: the probe name on another port.
 	_, err := rawpipe.Connect(t.Context(), h.cc, "tunnel", rawpipe.ProbeHost+":80",
@@ -156,7 +156,7 @@ func captureCounter(t *testing.T, name, key string) (count func(v string) int64)
 // as accept_failed, and frees its slot.
 func TestAcceptFailedCounted(t *testing.T) {
 	opens := captureCounter(t, telemetry.MetricRawPipeOpenTotal, "outcome")
-	h := newHarness(t, nil, nil, "127.0.0.1:1")
+	h := newHarness(t, nil, "127.0.0.1:1")
 	s := &Server{ConnectorID: connector, Verifier: h.tunnels.Server.Verifier, MaxPipes: 1,
 		metrics: testMetrics(t)}
 	req := httptest.NewRequest(http.MethodConnect, "https://db.internal:443", http.NoBody)
