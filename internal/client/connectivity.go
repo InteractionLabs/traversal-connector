@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/InteractionLabs/traversal-connector/connector-lib/httpconnect"
-	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 )
 
 const connectivityTestTimeout = 10 * time.Second
@@ -36,7 +36,7 @@ const connectivityTestTimeout = 10 * time.Second
 //
 // Only the insecure direct-TLS test is fatal (returns error). All other
 // failures are logged as warnings so the service can still attempt to start.
-func CheckConnectivity(cfg config.Static) error {
+func CheckConnectivity(cfg settings.Static) error {
 	addr, err := extractHostPort(cfg.TraversalControllerURL)
 	if err != nil {
 		return fmt.Errorf(
@@ -148,7 +148,7 @@ func CheckConnectivity(cfg config.Static) error {
 
 // loadTLSMaterial loads client certs and CA pool from config.
 func loadTLSMaterial(
-	cfg config.Static,
+	cfg settings.Static,
 ) ([]tls.Certificate, *x509.CertPool, error) {
 	var clientCerts []tls.Certificate
 	if cfg.TLSCert != nil && cfg.TLSKey != nil {

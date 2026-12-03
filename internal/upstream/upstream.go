@@ -27,6 +27,7 @@ import (
 	"github.com/InteractionLabs/traversal-connector/connector-lib/httpserve"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe"
 	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 	"github.com/InteractionLabs/traversal-connector/internal/redact"
 	"github.com/InteractionLabs/traversal-connector/internal/telemetry"
 )
@@ -49,13 +50,13 @@ type Client struct {
 	redactor         *redact.Redactor
 	// runtime is the current live settings. Forward reads them once per
 	// request, into the four limits below.
-	runtime func() *config.Runtime
+	runtime func() *settings.Runtime
 	// maxRequest bounds a request body as it streams (0: no limit). maxBody
 	// and maxDecoded bound a buffered response on the wire and decoded, and
 	// are always finite; bufferFor bounds how long it may take to end.
 	maxRequest, maxBody, maxDecoded int64
 	bufferFor                       time.Duration
-	// streamCap is config.Runtime.UncoveredStreamMaxLifetime.
+	// streamCap is settings.Runtime.UncoveredStreamMaxLifetime.
 	streamCap time.Duration
 	// redactions holds a slot for each covered response buffered at once,
 	// across the connector: each may hold maxBody and maxDecoded in memory.
@@ -109,14 +110,14 @@ func (c *Client) limited() *Client {
 
 // trust is the customer's: UPSTREAM_TLS_VERIFY, and UPSTREAM_TLS_CA_BASE64 or
 // UPSTREAM_TLS_CA_FILE beside the system roots.
-func trust(cfg config.Static) (*tls.Config, error) {
+func trust(cfg settings.Static) (*tls.Config, error) {
 	tlsCfg := &tls.Config{
 		MinVersion:         tls.VersionTLS12,
 		InsecureSkipVerify: !cfg.UpstreamTLSVerify, //nolint:gosec // opt-in
 	}
 	if cfg.UpstreamTLSCA != nil && *cfg.UpstreamTLSCA != "" {
 		var err error
-		if tlsCfg.RootCAs, err = config.SystemPoolWith(*cfg.UpstreamTLSCA, "upstream"); err != nil {
+		if tlsCfg.RootCAs, err = settings.SystemPoolWith(*cfg.UpstreamTLSCA, "upstream"); err != nil {
 			return nil, err
 		}
 	}

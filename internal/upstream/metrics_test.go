@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 )
 
 // TestUpstreamLatencyBucketsCoverRequestTimeout guards against the histogram
@@ -17,7 +17,7 @@ func TestUpstreamLatencyBucketsCoverRequestTimeout(t *testing.T) {
 		t.Fatalf("buckets must be sorted ascending: %v", upstreamLatencyBucketsMs)
 	}
 	got := upstreamLatencyBucketsMs[len(upstreamLatencyBucketsMs)-1]
-	field, _ := reflect.TypeFor[config.Static]().FieldByName("RequestTimeout")
+	field, _ := reflect.TypeFor[settings.Static]().FieldByName("RequestTimeout")
 	timeout, err := time.ParseDuration(field.Tag.Get("default"))
 	if err != nil {
 		t.Fatal(err)

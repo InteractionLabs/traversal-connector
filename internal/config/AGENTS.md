@@ -1,34 +1,32 @@
-# Config package
+# Config packages
 
-This package reads the connector's settings from the environment, fills in
-defaults for any that are unset, and checks them before the connector starts.
-The rest of the connector gets its settings only from here.
+The connector's settings live in these packages. The rest of the connector
+gets its settings only from `config` and `settings`.
 
-## Where settings are defined
+- **`config`** (this directory) loads the settings.
+- **`settings`** (`settings/`) where settings are defined. Every setting is a
+  tagged field in `settings/settings.go`. `Derive` (`settings/derive.go`)
+  computes the settings that come from others, and `Check`
+  (`settings/check.go`) refuses settings that cannot work.
 
-Every setting is a field in `settings.go`, in one of two structs:
+## Static and Runtime
+
+Every setting is in one of two structs:
 
 - **`Runtime`** settings are read each time they are used, such as once per
-  pipe or request, so a new value takes effect without a restart.
+  pipe or request, so a new value takes effect without a restart. Code reads
+  them through `cfg.Runtime()`.
 - **`Static`** settings are read once, at startup, so a new value takes
-  effect at the next restart.
-
-## How settings are built
-
-`build` (`build.go`) turns the text each setting is read from into settings.
-It parses each one as its tags say (`tags.go`), computes the derived ones
-(`derive`, in `derived.go`), then checks them all together (`check`, in
-`check.go`). It knows no setting by name, so adding a setting never changes
-it, or `Load`.
+  effect at the next restart. Code reads them as `cfg.Static`.
 
 ## Adding a setting
 
-1. Add a field to `Static` or `Runtime` in `settings.go`.
-2. If its value is computed from other settings, compute it in `derive`.
-3. If it must agree with other settings, check that in `check`.
+1. Add the setting to `Static` or `Runtime` in `settings/settings.go`.
+2. If its value is computed from other settings, compute it in `Derive`.
+3. If it must agree with other settings, check that in `Check`.
 
 When adding a new setting, you must consider each of these tags.
-See `settings.go` for explanations of each.
+See `settings/settings.go` for explanations of each.
 
 - `key` and `env`: its name in reports and its environment variable. Always
   set both.

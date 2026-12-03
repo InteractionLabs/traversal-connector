@@ -23,7 +23,7 @@ import (
 	"github.com/InteractionLabs/traversal-connector/connector-lib/halfconn"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/httpserve"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe"
-	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 	"github.com/InteractionLabs/traversal-connector/internal/upstream"
 )
 
@@ -75,7 +75,7 @@ type Server struct {
 	Tunnels int
 	// Runtime is the current live settings. Each pipe reads them once, as
 	// it starts, for its lifetime, idle timeout and HTTP/2 limits.
-	Runtime func() *config.Runtime
+	Runtime func() *settings.Runtime
 	metrics *metrics
 
 	pipes drain.Tracker

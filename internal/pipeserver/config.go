@@ -23,6 +23,7 @@ import (
 	"github.com/InteractionLabs/traversal-connector/connector-lib/halfconn"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe"
 	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 	"github.com/InteractionLabs/traversal-connector/internal/redact"
 	"github.com/InteractionLabs/traversal-connector/internal/upstream"
 )
@@ -75,7 +76,7 @@ func New(cfg *config.Config, r *redact.Redactor, ready http.Handler) (*Tunnels, 
 	}
 	server.Certificate = t.TLS.Certificates[0]
 	if s.TunnelsConnectTo != "" {
-		err := config.ValidateConnectTo("TRAVERSAL_TUNNELS_CONNECT_TO", s.TunnelsConnectTo)
+		err := settings.ValidateConnectTo("TRAVERSAL_TUNNELS_CONNECT_TO", s.TunnelsConnectTo)
 		if err != nil {
 			return nil, err
 		}
@@ -105,7 +106,7 @@ func New(cfg *config.Config, r *redact.Redactor, ready http.Handler) (*Tunnels, 
 // less stopOverhead, so the kubelet never kills the pod mid-request. An
 // explicit TRAVERSAL_PIPES_DRAIN_GRACE can only shorten it. config.Load has
 // refused a termination grace too short to leave a drain.
-func resolveDrainGrace(s config.Static) (time.Duration, string) {
+func resolveDrainGrace(s settings.Static) (time.Duration, string) {
 	explicit := s.PipesDrainGrace
 	if s.TerminationGracePeriodSeconds == 0 {
 		if explicit != 0 {
@@ -138,7 +139,7 @@ func tunnelProxy(raw string) (*url.URL, error) {
 // newPolicy is how every request a pipe carries reaches its destination:
 // through the dial policy, and the egress proxy unless NO_PROXY exempts the
 // destination.
-func newPolicy(s config.Static) (upstream.Dialer, error) {
+func newPolicy(s settings.Static) (upstream.Dialer, error) {
 	proxy, direct, err := egressProxy(s)
 	if err != nil {
 		return nil, err
@@ -196,7 +197,7 @@ func newPolicy(s config.Static) (upstream.Dialer, error) {
 // egressProxy is the forward proxy destinations are reached through, if any,
 // and, for one from HTTPS_PROXY or HTTP_PROXY, whether NO_PROXY sends a
 // destination direct instead.
-func egressProxy(s config.Static) (*url.URL, func(host string, port uint16) bool, error) {
+func egressProxy(s settings.Static) (*url.URL, func(host string, port uint16) bool, error) {
 	raw := cmp.Or(s.HTTPSProxy, s.HTTPProxy)
 	if setting := s.PipesEgressProxy; setting != "" {
 		if raw != "" {
@@ -246,7 +247,7 @@ var bundleEnv = map[capability.Bundle]string{
 // (TRAVERSAL_CAPABILITY_KEYS, with TRAVERSAL_CAPABILITY_ISSUER), or certified
 // under a pinned root (TRAVERSAL_CAPABILITY_ROOTS) for the controller host
 // the connector dials, or both while moving from keys to roots.
-func newVerifier(s config.Static) (*capability.Verifier, capability.Loaded, error) {
+func newVerifier(s settings.Static) (*capability.Verifier, capability.Loaded, error) {
 	issuer, keys, roots := s.CapabilityIssuer, s.CapabilityKeys, s.CapabilityRoots
 	var host string
 	switch {
@@ -268,7 +269,7 @@ func newVerifier(s config.Static) (*capability.Verifier, capability.Loaded, erro
 		}
 	}
 	v, loaded, err := capability.ParseTrust(
-		config.DecodePEM(keys), config.DecodePEM(roots), issuer, host)
+		settings.DecodePEM(keys), settings.DecodePEM(roots), issuer, host)
 	if te, ok := errors.AsType[*capability.TrustError](err); ok {
 		return nil, capability.Loaded{}, fmt.Errorf("%s: %w", bundleEnv[te.Bundle], te.Err)
 	}
@@ -277,14 +278,14 @@ func newVerifier(s config.Static) (*capability.Verifier, capability.Loaded, erro
 
 // tunnelTLS is mutual TLS 1.3 to the controller host, with the connector's
 // own certificate and the controller CA (or the system roots) that
-// config.BuildClientTLSConfig trusts.
-func tunnelTLS(cfg config.Static) (*tls.Config, string, error) {
+// settings.BuildClientTLSConfig trusts.
+func tunnelTLS(cfg settings.Static) (*tls.Config, string, error) {
 	u, err := url.Parse(cfg.TraversalControllerURL)
 	if err != nil || u.Scheme != "https" || cfg.TLSCert == nil || cfg.TLSKey == nil {
 		return nil, "", errors.New(
 			"tunnels need an https:// controller URL and a client certificate")
 	}
-	tlsCfg, err := config.BuildClientTLSConfig(cfg)
+	tlsCfg, err := settings.BuildClientTLSConfig(cfg)
 	if err != nil {
 		return nil, "", err
 	}

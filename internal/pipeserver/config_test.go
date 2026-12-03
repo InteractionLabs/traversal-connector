@@ -28,6 +28,7 @@ import (
 	"github.com/InteractionLabs/traversal-connector/connector-lib/capability/capabilitytest"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe"
 	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 	"github.com/InteractionLabs/traversal-connector/internal/redact"
 	"github.com/InteractionLabs/traversal-connector/internal/telemetry"
 	"github.com/InteractionLabs/traversal-connector/internal/upstream"
@@ -95,7 +96,7 @@ func TestNew(t *testing.T) {
 	for _, c := range []struct {
 		name, spiffeID string
 		env            map[string]string
-		mutate         func(*config.Static)
+		mutate         func(*settings.Static)
 		wantErr        string // empty: valid
 		// check, if set, says what is wrong with a valid result, or "".
 		check func(*Tunnels) string
@@ -131,7 +132,7 @@ func TestNew(t *testing.T) {
 			return ""
 		}},
 		{name: "controller connect-to routes tunnels", spiffeID: orgScoped,
-			mutate: func(c *config.Static) { c.TraversalControllerConnectTo = "10.0.0.2:443" },
+			mutate: func(c *settings.Static) { c.TraversalControllerConnectTo = "10.0.0.2:443" },
 			check: func(tunnels *Tunnels) string {
 				if tunnels.Addr != "10.0.0.2:443" || tunnels.TLS.ServerName != "edge.example.com" {
 					return "TRAVERSAL_CONTROLLER_CONNECT_TO did not route tunnels"
@@ -140,7 +141,7 @@ func TestNew(t *testing.T) {
 			}},
 		{name: "tunnel connect-to over the controller's", spiffeID: orgScoped,
 			env:    map[string]string{"TRAVERSAL_TUNNELS_CONNECT_TO": "10.0.0.1:443"},
-			mutate: func(c *config.Static) { c.TraversalControllerConnectTo = "10.0.0.2:443" },
+			mutate: func(c *settings.Static) { c.TraversalControllerConnectTo = "10.0.0.2:443" },
 			check: func(tunnels *Tunnels) string {
 				if tunnels.Addr != "10.0.0.1:443" {
 					return "TRAVERSAL_TUNNELS_CONNECT_TO did not win"
@@ -161,7 +162,7 @@ func TestNew(t *testing.T) {
 			env: map[string]string{"TRAVERSAL_CAPABILITY_ROOTS": "b64"}, wantErr: "TRAVERSAL_CAPABILITY_ROOTS: "},
 		{name: "roots with an IP controller", spiffeID: orgScoped,
 			env:     map[string]string{"TRAVERSAL_CAPABILITY_ROOTS": "roots"},
-			mutate:  func(c *config.Static) { c.TraversalControllerURL = "https://10.0.0.1" },
+			mutate:  func(c *settings.Static) { c.TraversalControllerURL = "https://10.0.0.1" },
 			wantErr: "canonical controller host name"},
 		{name: "pod grace 45 drains 30s", spiffeID: orgScoped,
 			env:   map[string]string{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS": "45"},
@@ -194,13 +195,13 @@ func TestNew(t *testing.T) {
 		{name: "not a tenant certificate", spiffeID: "spiffe://traversal.com/processor/x",
 			wantErr: "is not a tenant SPIFFE ID"},
 		{name: "upper-case connector ID", spiffeID: orgScoped,
-			mutate: func(c *config.Static) { c.ConnectorID = strings.ToUpper(c.ConnectorID) }, wantErr: "lower-case UUID"},
+			mutate: func(c *settings.Static) { c.ConnectorID = strings.ToUpper(c.ConnectorID) }, wantErr: "lower-case UUID"},
 		{name: "http controller", spiffeID: orgScoped,
-			mutate: func(c *config.Static) { c.TraversalControllerURL = "http://edge" }, wantErr: "https://"},
+			mutate: func(c *settings.Static) { c.TraversalControllerURL = "http://edge" }, wantErr: "https://"},
 		{name: "bad connect-to", spiffeID: orgScoped, env: map[string]string{"TRAVERSAL_TUNNELS_CONNECT_TO": "10.0.0.1"},
 			wantErr: "invalid TRAVERSAL_TUNNELS_CONNECT_TO: expected host:port"},
 		{name: "legacy egress proxy routes tunnels", spiffeID: orgScoped,
-			mutate: func(c *config.Static) { c.EgressProxyURL = "http://u:pw@proxy.corp:3128" }, //nolint:gosec // G101: fake test credentials
+			mutate: func(c *settings.Static) { c.EgressProxyURL = "http://u:pw@proxy.corp:3128" }, //nolint:gosec // G101: fake test credentials
 			check: func(tunnels *Tunnels) string {
 				if tunnels.Proxy == nil || tunnels.Proxy.Host != "proxy.corp:3128" ||
 					tunnels.Addr != "edge.example.com:443" {
@@ -209,11 +210,11 @@ func TestNew(t *testing.T) {
 				return ""
 			}},
 		{name: "https legacy egress proxy", spiffeID: orgScoped,
-			mutate:  func(c *config.Static) { c.EgressProxyURL = "https://proxy.corp:3128" },
+			mutate:  func(c *settings.Static) { c.EgressProxyURL = "https://proxy.corp:3128" },
 			wantErr: "EGRESS_PROXY_URL: must be an http:// URL"},
 		{name: "legacy egress proxy beside tunnel connect-to", spiffeID: orgScoped,
 			env:     map[string]string{"TRAVERSAL_TUNNELS_CONNECT_TO": "10.0.0.1:443"},
-			mutate:  func(c *config.Static) { c.EgressProxyURL = "http://proxy.corp:3128" },
+			mutate:  func(c *settings.Static) { c.EgressProxyURL = "http://proxy.corp:3128" },
 			wantErr: "EGRESS_PROXY_URL cannot be combined with TRAVERSAL_TUNNELS_CONNECT_TO"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

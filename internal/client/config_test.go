@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 )
 
 func TestConfigHTTPClientMTLSAndRouting(t *testing.T) {
@@ -42,7 +42,7 @@ func TestConfigHTTPClientMTLSAndRouting(t *testing.T) {
 					&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw},
 				),
 			)
-			cfg := config.Static{
+			cfg := settings.Static{
 				TraversalControllerURL: server.URL,
 				TLSCert:                &cert,
 				TLSKey:                 &key,
