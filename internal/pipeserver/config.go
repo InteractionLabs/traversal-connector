@@ -24,14 +24,13 @@ import (
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe"
 	"github.com/InteractionLabs/traversal-connector/internal/config"
 	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
-	"github.com/InteractionLabs/traversal-connector/internal/redact"
 	"github.com/InteractionLabs/traversal-connector/internal/upstream"
 )
 
 // New builds the pipe side from cfg, or says why the connector cannot run
-// it. Responses from hosts r's rules cover are redacted; ready answers probes
-// (rawpipe.ProbeAuthority).
-func New(cfg *config.Config, r *redact.Redactor, ready http.Handler) (*Tunnels, error) {
+// it. Responses from hosts cfg's redaction rules cover are redacted; ready
+// answers probes (rawpipe.ProbeAuthority).
+func New(cfg *config.Config, ready http.Handler) (*Tunnels, error) {
 	s := cfg.Static
 	verifier, trust, err := newVerifier(s)
 	if err != nil {
@@ -41,7 +40,7 @@ func New(cfg *config.Config, r *redact.Redactor, ready http.Handler) (*Tunnels, 
 	if err != nil {
 		return nil, err
 	}
-	up, err := upstream.New(cfg, r, dial)
+	up, err := upstream.New(cfg, dial)
 	if err != nil {
 		return nil, err
 	}

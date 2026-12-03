@@ -68,15 +68,6 @@ func responseTestConfig() *config.Config {
 	})
 }
 
-func newRedactor(t *testing.T, rules ...redact.Rule) *redact.Redactor {
-	t.Helper()
-	r := redact.NewRedactor()
-	if err := r.Update(&redact.RulesFile{Version: "v1", Rules: rules}); err != nil {
-		t.Fatal(err)
-	}
-	return r
-}
-
 // dialTo reaches addr whatever destination it is asked for.
 func dialTo(addr string) Dialer {
 	return func(ctx context.Context, _ string, _ uint16) (halfconn.Conn, string, error) {
@@ -86,6 +77,14 @@ func dialTo(addr string) Dialer {
 		}
 		return c.(*net.TCPConn), addr, nil //nolint:forcetypeassert // tcp
 	}
+}
+
+// withRules is cfg with rules as its redaction rules.
+func withRules(t *testing.T, cfg *config.Config, rules ...redact.Rule) *config.Config {
+	t.Helper()
+	rt := *cfg.Runtime()
+	rt.RedactionRules = configtest.Rules(t, rules...)
+	return config.New(cfg.Static, rt)
 }
 
 // clientFor serves h as every destination, and is a Client (cfg, or
@@ -98,7 +97,7 @@ func clientFor(t *testing.T, cfg *config.Config, h http.HandlerFunc, rules ...re
 	if cfg == nil {
 		cfg = responseTestConfig()
 	}
-	c, err := New(cfg, newRedactor(t, rules...), dialTo(srv.Listener.Addr().String()))
+	c, err := New(withRules(t, cfg, rules...), dialTo(srv.Listener.Addr().String()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +402,7 @@ func TestRefusedResponses(t *testing.T) {
 // so this calls respond directly.
 func TestSwitchingProtocolsRefused(t *testing.T) {
 	reader := captureMetrics(t)
-	c, err := New(responseTestConfig(), newRedactor(t, emailRule()), nil)
+	c, err := New(withRules(t, responseTestConfig(), emailRule()), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

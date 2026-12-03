@@ -12,10 +12,6 @@ otel:
   tracesEndpoint: https://telemetry.example.invalid/v1/traces
   logsEndpoint: https://telemetry.example.invalid/v1/logs
 
-configUpdates:
-  enabled: true
-  refreshInterval: 30s
-
 # Synthetic capability trust: a throwaway P-256 public key that signs nothing.
 pipes:
   capabilityIssuer: traversal-raw-tunnel/ci

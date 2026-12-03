@@ -8,13 +8,13 @@ import (
 
 // applyBytes drops Apply's "changed" flag for tests that assert only on the
 // redacted output.
-func applyBytes(r *Redactor, host string, src []byte) []byte {
+func applyBytes(r Rules, host string, src []byte) []byte {
 	out, _ := r.Apply(context.Background(), host, src)
 	return out
 }
 
 func TestRedactor_NoRules(t *testing.T) {
-	r := NewRedactor()
+	var r Rules
 	src := []byte("hello user@example.com world")
 	got, _ := r.Apply(context.Background(), "", src)
 	if &got[0] != &src[0] {
@@ -23,8 +23,7 @@ func TestRedactor_NoRules(t *testing.T) {
 }
 
 func TestRedactor_EmailRedaction(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Version: "v1",
 		Rules: []Rule{
 			{
@@ -34,8 +33,9 @@ func TestRedactor_EmailRedaction(t *testing.T) {
 				Replacement: "[REDACTED_EMAIL]",
 			},
 		},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	got := string(applyBytes(r, "", []byte("contact user@example.com for help")))
@@ -46,8 +46,7 @@ func TestRedactor_EmailRedaction(t *testing.T) {
 }
 
 func TestRedactor_SSNWithBackreference(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Version: "v1",
 		Rules: []Rule{
 			{
@@ -57,8 +56,9 @@ func TestRedactor_SSNWithBackreference(t *testing.T) {
 				Replacement: "***-**-$1",
 			},
 		},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	got := string(applyBytes(r, "", []byte("SSN: 123-45-6789")))
@@ -69,8 +69,7 @@ func TestRedactor_SSNWithBackreference(t *testing.T) {
 }
 
 func TestRedactor_MultipleRules(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Version: "v1",
 		Rules: []Rule{
 			{
@@ -86,8 +85,9 @@ func TestRedactor_MultipleRules(t *testing.T) {
 				Replacement: "***-**-$1",
 			},
 		},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	got := string(applyBytes(r, "", []byte("user@example.com has SSN 123-45-6789")))
@@ -98,12 +98,14 @@ func TestRedactor_MultipleRules(t *testing.T) {
 }
 
 func TestRedactor_InvalidPattern(t *testing.T) {
-	r := NewRedactor()
-	err := r.Update(&RulesFile{
-		Rules: []Rule{{Name: "bad", Type: ruleTypeRegex, Pattern: `[invalid`}},
+	_, err := Compile(RulesFile{
+		Rules: []Rule{{Name: "bad", Type: ruleTypeRegex, Pattern: `[CUSTOMER_CANARY`}},
 	})
 	if err == nil {
 		t.Fatal("expected error for invalid regex, got nil")
+	}
+	if strings.Contains(err.Error(), "CUSTOMER_CANARY") {
+		t.Fatalf("error quotes the pattern: %v", err)
 	}
 }
 
@@ -121,72 +123,32 @@ func TestRedactor_InvalidTypeRejectsEntireUpdate(t *testing.T) {
 			{name: "invalid first", rules: []Rule{invalid, valid}},
 			{name: "invalid last", rules: []Rule{valid, invalid}},
 		} {
-			for _, state := range []string{"initial", "running"} {
-				t.Run(string(kind)+"/"+tc.name+"/"+state, func(t *testing.T) {
-					r := NewRedactor()
-					want := "secret"
-					if state == "running" {
-						if err := r.Update(&RulesFile{Rules: []Rule{{
-							Name: "old", Type: ruleTypeRegex,
-							Pattern: "secret", Replacement: "[OLD]",
-						}}}); err != nil {
-							t.Fatal(err)
-						}
-						want = "[OLD]"
-					}
-					accepted := r.rules.Load()
-					err := r.Update(&RulesFile{Rules: tc.rules})
-					if err == nil {
-						t.Fatal("invalid rule type accepted")
-					}
-					if !strings.Contains(err.Error(), `rule "invalid-type"`) ||
-						!strings.Contains(err.Error(), "unsupported redaction rule type") {
-						t.Fatalf("error does not identify the invalid rule: %v", err)
-					}
-					if r.rules.Load() != accepted {
-						t.Fatal("rejected update replaced the active rules")
-					}
-					if got := string(applyBytes(r, "", []byte("secret"))); got != want {
-						t.Fatalf("got %q after rejected update, want %q", got, want)
-					}
-				})
-			}
+			t.Run(string(kind)+"/"+tc.name, func(t *testing.T) {
+				_, err := Compile(RulesFile{Rules: tc.rules})
+				if err == nil {
+					t.Fatal("invalid rule type accepted")
+				}
+				if !strings.Contains(err.Error(), `"invalid-type"`) ||
+					!strings.Contains(err.Error(), "unsupported redaction rule type") {
+					t.Fatalf("error does not identify the invalid rule: %v", err)
+				}
+			})
 		}
 	}
 }
 
-func TestRedactor_AtomicUpdate(t *testing.T) {
-	r := NewRedactor()
-
-	// No rules yet — Apply is a no-op.
-	original := []byte("user@example.com")
-	if got := string(applyBytes(r, "", original)); got != "user@example.com" {
-		t.Errorf("before update: got %q", got)
+// TestCompile_EmptyIsNoRules: an explicit empty rule set redacts nothing,
+// as the zero Rules does.
+func TestCompile_EmptyIsNoRules(t *testing.T) {
+	r, err := Compile(RulesFile{Rules: []Rule{}})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
-
-	// Load rules.
-	if err := r.Update(&RulesFile{
-		Rules: []Rule{{
-			Name:        "email",
-			Type:        ruleTypeRegex,
-			Pattern:     `[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`,
-			Replacement: "[REDACTED_EMAIL]",
-		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	if r.HasRules() || r.HasRulesForHost("example.com") || r.Len() != 0 {
+		t.Fatal("an empty rule set has rules")
 	}
-	if got := string(applyBytes(r, "", []byte("user@example.com"))); got != "[REDACTED_EMAIL]" {
-		t.Errorf("after update: got %q", got)
-	}
-
-	if err := r.Update(&RulesFile{Rules: []Rule{}}); err != nil {
-		t.Fatalf("explicit empty update: %v", err)
-	}
-	if r.HasRulesForHost("example.com") {
-		t.Fatal("explicit empty update did not disable redaction")
-	}
-	if got := string(applyBytes(r, "", original)); got != "user@example.com" {
-		t.Errorf("after explicit empty update: got %q", got)
+	if got := string(applyBytes(r, "", []byte("user@example.com"))); got != "user@example.com" {
+		t.Errorf("got %q", got)
 	}
 }
 
@@ -236,9 +198,9 @@ func TestHasRulesForHost(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := NewRedactor()
-			if err := r.Update(&RulesFile{Version: "v1", Rules: tt.rules}); err != nil {
-				t.Fatalf("Update() error: %v", err)
+			r, err := Compile(RulesFile{Version: "v1", Rules: tt.rules})
+			if err != nil {
+				t.Fatalf("Compile() error: %v", err)
 			}
 			if got := r.HasRulesForHost(tt.host); got != tt.want {
 				t.Errorf("HasRulesForHost(%q) = %v, want %v", tt.host, got, tt.want)
@@ -406,8 +368,7 @@ func TestHostMatchingFollowsDNSSpelling(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := NewRedactor()
-			if err := r.Update(&RulesFile{Version: "v1", Rules: []Rule{
+			r, err := Compile(RulesFile{Version: "v1", Rules: []Rule{
 				{
 					Name:        "byte-level",
 					Type:        "regex",
@@ -422,8 +383,9 @@ func TestHostMatchingFollowsDNSSpelling(t *testing.T) {
 					Replacement: "[REDACTED]",
 					Hosts:       []string{tt.hostPattern},
 				},
-			}}); err != nil {
-				t.Fatalf("Update() error: %v", err)
+			}})
+			if err != nil {
+				t.Fatalf("Compile() error: %v", err)
 			}
 
 			if got := r.HasRulesForHost(tt.host); got != tt.want {
@@ -478,9 +440,9 @@ func TestApply_ReportsWhetherBodyChanged(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := NewRedactor()
-			if err := r.Update(&RulesFile{Version: "v1", Rules: tt.rules}); err != nil {
-				t.Fatalf("Update() error: %v", err)
+			r, err := Compile(RulesFile{Version: "v1", Rules: tt.rules})
+			if err != nil {
+				t.Fatalf("Compile() error: %v", err)
 			}
 			_, changed := r.Apply(context.Background(), "api.example.com", []byte(tt.src))
 			if changed != tt.wantChanged {
@@ -509,9 +471,9 @@ func TestApplyJSON_ReportsWhetherBodyChanged(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := NewRedactor()
-			if err := r.Update(&RulesFile{Version: "v1", Rules: rules}); err != nil {
-				t.Fatalf("Update() error: %v", err)
+			r, err := Compile(RulesFile{Version: "v1", Rules: rules})
+			if err != nil {
+				t.Fatalf("Compile() error: %v", err)
 			}
 			_, changed, err := r.ApplyJSON(context.Background(), "api.example.com", []byte(tt.src))
 			if err != nil {
@@ -528,14 +490,14 @@ func TestApplyJSON_ReSerializationIsNotAMatch(t *testing.T) {
 	// ApplyJSON re-encodes the document, so a pretty-printed body comes back with
 	// different bytes. That is not a redaction, and reporting it as one would
 	// mark untouched responses as redacted.
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{Version: "v1", Rules: []Rule{{
+	r, err := Compile(RulesFile{Version: "v1", Rules: []Rule{{
 		Name:        "email",
 		Type:        "regex-structured-data",
 		Pattern:     `\S+@\S+`,
 		Replacement: "[REDACTED]",
-	}}}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	}}})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	src := []byte("{\n  \"status\": \"ok\"\n}")
@@ -588,12 +550,12 @@ func TestApplyJSON_RequiresExactlyOneDocument(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := NewRedactor()
-			if err := r.Update(&RulesFile{Version: "v1", Rules: rules}); err != nil {
-				t.Fatalf("Update() error: %v", err)
+			r, err := Compile(RulesFile{Version: "v1", Rules: rules})
+			if err != nil {
+				t.Fatalf("Compile() error: %v", err)
 			}
 
-			_, _, err := r.ApplyJSON(context.Background(), "api.example.com", []byte(tt.src))
+			_, _, err = r.ApplyJSON(context.Background(), "api.example.com", []byte(tt.src))
 			if tt.wantErr && err == nil {
 				t.Errorf("ApplyJSON(%q) returned no error, want one", tt.src)
 			}
@@ -643,12 +605,12 @@ func TestApplyJSON_FaultDescribesWhatWentWrong(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := NewRedactor()
-			if err := r.Update(&RulesFile{Version: "v1", Rules: rules}); err != nil {
-				t.Fatalf("Update() error: %v", err)
+			r, err := Compile(RulesFile{Version: "v1", Rules: rules})
+			if err != nil {
+				t.Fatalf("Compile() error: %v", err)
 			}
 
-			_, _, err := r.ApplyJSON(context.Background(), "api.example.com", []byte(tt.src))
+			_, _, err = r.ApplyJSON(context.Background(), "api.example.com", []byte(tt.src))
 			if err == nil {
 				t.Fatalf("ApplyJSON(%q) returned no error, want one", tt.src)
 			}
@@ -678,14 +640,14 @@ func TestApplyJSON_FaultCarriesNoBodyContent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := NewRedactor()
-			if err := r.Update(&RulesFile{Version: "v1", Rules: []Rule{
+			r, err := Compile(RulesFile{Version: "v1", Rules: []Rule{
 				{Name: "email", Type: "regex-structured-data", Pattern: `\S+@\S+`},
-			}}); err != nil {
-				t.Fatalf("Update() error: %v", err)
+			}})
+			if err != nil {
+				t.Fatalf("Compile() error: %v", err)
 			}
 
-			_, _, err := r.ApplyJSON(context.Background(), "api.example.com", []byte(tt.src))
+			_, _, err = r.ApplyJSON(context.Background(), "api.example.com", []byte(tt.src))
 			if err == nil {
 				t.Fatalf("ApplyJSON(%q) returned no error, want one", tt.src)
 			}
@@ -726,9 +688,9 @@ func TestApplyJSON_UnparseableBodyIsNotAnErrorWithoutStructuredRules(t *testing.
 	src := []byte(`{"msg":"user@example.com" trailing junk`)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := NewRedactor()
-			if err := r.Update(&RulesFile{Version: "v1", Rules: tt.rules}); err != nil {
-				t.Fatalf("Update() error: %v", err)
+			r, err := Compile(RulesFile{Version: "v1", Rules: tt.rules})
+			if err != nil {
+				t.Fatalf("Compile() error: %v", err)
 			}
 
 			got, changed, err := r.ApplyJSON(context.Background(), "api.example.com", src)

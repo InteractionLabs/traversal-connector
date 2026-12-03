@@ -7,20 +7,27 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
-
-	"github.com/google/uuid"
 )
 
 // maxTCPPort is the highest port an endpoint URL can name.
 const maxTCPPort = 65535
 
-// Check refuses settings that cannot work, alone or together. It runs after
-// Derive, on every set of settings the connector builds, whatever their
-// source.
-func Check(s Static) error {
+// Check refuses settings that cannot work, alone or together, and warns of
+// ones that work but may not be what was meant. It runs after Derive, on
+// every set of settings the connector builds, whatever their source.
+func Check(s Static, r Runtime) (warnings []error, err error) {
+	if err := checkStatic(s); err != nil {
+		return nil, err
+	}
+	for _, w := range r.RedactionRules.Warnings() {
+		warnings = append(warnings, errors.New("REDACTION_RULES_FILE (redaction.rules): "+w))
+	}
+	return warnings, nil
+}
+
+func checkStatic(s Static) error {
 	if s.EgressProxyURL != "" && (s.TraversalControllerConnectTo != "" || s.OTLPConnectTo != "") {
 		return errors.New(
 			"EGRESS_PROXY_URL cannot be combined with " +
@@ -33,14 +40,6 @@ func Check(s Static) error {
 		return err
 	}
 	if err := ValidateConnectTo("OTEL_EXPORTER_OTLP_CONNECT_TO", s.OTLPConnectTo); err != nil {
-		return err
-	}
-	if os.Getenv("TRAVERSAL_CONFIG_ENDPOINT") != "" {
-		return errors.New(
-			"TRAVERSAL_CONFIG_ENDPOINT is no longer supported; OTA uses the controller origin",
-		)
-	}
-	if err := validateRemoteConfig(s); err != nil {
 		return err
 	}
 	if err := validateControllerConnection(s); err != nil {
@@ -242,19 +241,6 @@ func validateControllerConnection(cfg Static) error {
 				"expected http:// or https://",
 			u.Scheme,
 		)
-	}
-	return nil
-}
-
-// validateRemoteConfig requires what the remote config fetch addresses its
-// config by.
-func validateRemoteConfig(cfg Static) error {
-	if !cfg.ConfigEnabled {
-		return nil
-	}
-	id, err := uuid.Parse(cfg.ConnectorID)
-	if err != nil || id.String() != cfg.ConnectorID {
-		return errors.New("OTA config requires a canonical lowercase connector UUID")
 	}
 	return nil
 }
