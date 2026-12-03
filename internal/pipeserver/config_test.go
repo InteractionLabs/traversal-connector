@@ -208,7 +208,7 @@ func TestNew(t *testing.T) {
 			if c.mutate != nil {
 				c.mutate(&cfg.Static)
 			}
-			tunnels, err := New(cfg, http.NotFoundHandler())
+			tunnels, err := New(cfg, http.NotFoundHandler(), func() {})
 			switch {
 			case c.wantErr == "" && err != nil:
 				t.Fatalf("unexpected error: %v", err)
@@ -233,7 +233,7 @@ func TestTunnelTLS(t *testing.T) {
 	cfg := connectorConfig(t, "spiffe://traversal.com/tenant/"+org+"/acme")
 	cfg.Static.TLSCA = &ca
 	cfg.Static.CapabilityIssuer, cfg.Static.CapabilityKeys = "traversal-raw-tunnel/test", keysPEM
-	tunnels, err := New(cfg, http.NotFoundHandler())
+	tunnels, err := New(cfg, http.NotFoundHandler(), func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestNewPreface(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	tunnels, err := New(cfg, http.NotFoundHandler())
+	tunnels, err := New(cfg, http.NotFoundHandler(), func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestRootsVerifyForTheControllerHost(t *testing.T) {
 	t.Setenv("TRAVERSAL_CAPABILITY_ROOTS", rootPEM(root))
 	tunnels, err := New(
 		connectorConfig(t, "spiffe://traversal.com/tenant/"+org+"/acme"),
-		http.NotFoundHandler(),
+		http.NotFoundHandler(), func() {},
 	)
 	if err != nil {
 		t.Fatal(err)

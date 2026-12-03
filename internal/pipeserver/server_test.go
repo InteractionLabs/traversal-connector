@@ -72,6 +72,62 @@ func TestDescribe(t *testing.T) {
 	}
 }
 
+// TestRestart: a restart request is answered 202, then the connector stops
+// as on SIGTERM: new pipes are refused as draining while open ones finish.
+// A second request is answered 202 too.
+func TestRestart(t *testing.T) {
+	h := newHarness(t, nil, "127.0.0.1:1")
+	if _, err := h.open("db.internal:443", nil); err != nil { // holds the drain open
+		t.Fatal(err)
+	}
+	for range 2 {
+		if status := restart(t, h); status != http.StatusAccepted {
+			t.Fatalf("restart: %d, want 202", status)
+		}
+	}
+	eventuallyDraining(t, h)
+	_, err := rawpipe.Connect(t.Context(), h.cc, "tunnel", "db.internal:443",
+		http.Header{rawpipe.HeaderCapability: {h.token("db.internal", 443)}}, 5*time.Second)
+	if r, ok := errors.AsType[*rawpipe.Refusal](err); !ok || r.Reason != rawpipe.Draining {
+		t.Fatalf("a pipe after the restart: %v, want refused as draining", err)
+	}
+}
+
+// TestRestartIdle: with no pipe open, the tunnels close as soon as the
+// connector stops, and the 202 still reaches the edge controller first.
+func TestRestartIdle(t *testing.T) {
+	h := newHarness(t, nil, "127.0.0.1:1")
+	if status := restart(t, h); status != http.StatusAccepted {
+		t.Fatalf("restart: %d, want 202", status)
+	}
+	eventuallyDraining(t, h)
+}
+
+// eventuallyDraining fails t unless h's connector starts to stop soon after
+// restartAfter.
+func eventuallyDraining(t *testing.T, h *harness) {
+	t.Helper()
+	deadline := time.Now().Add(restartAfter + 5*time.Second)
+	for !h.tunnels.Server.pipes.Draining() {
+		if time.Now().After(deadline) {
+			t.Fatal("the connector did not stop")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// restart sends a restart request on h's tunnel, and is its status.
+func restart(t *testing.T, h *harness) int {
+	t.Helper()
+	req, _ := http.NewRequest(rawpipe.RestartMethod, "http://tunnel/", http.NoBody)
+	resp, err := h.cc.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
 // logBuffer is a goroutine-safe log sink.
 type logBuffer struct {
 	mu sync.Mutex
