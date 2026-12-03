@@ -13,8 +13,15 @@ RUN go mod download
 # Copy the rest of the source
 COPY . .
 
+# Release and prerelease builds pass their version and commit; other builds
+# get the same placeholders as internal/version.
+ARG VERSION=dev
+ARG COMMIT=unknown
+
 # Build statically linked binary
-RUN CGO_ENABLED=0 GOOS=linux go build -o server ./cmd/connector
+RUN CGO_ENABLED=0 GOOS=linux go build \
+    -ldflags "-X github.com/InteractionLabs/traversal-connector/internal/version.Version=${VERSION} -X github.com/InteractionLabs/traversal-connector/internal/version.Commit=${COMMIT}" \
+    -o server ./cmd/connector
 
 # --- Development stage (with hot reload) ---
 FROM ${GO_IMAGE} AS dev
