@@ -2,8 +2,10 @@ package config
 
 import "strings"
 
-// derive sets the Static settings computed from others, once all are read.
-func derive(s *Static) error {
+// derive sets the settings computed from others, once all are read. It runs
+// on every set of settings the connector builds, whatever their source.
+func derive(all *Settings) error {
+	s := &all.Static
 	// Strip surrounding quotes. docker-compose list-syntax env vars
 	// (- KEY="val") keep the quotes as part of the value, which would otherwise
 	// be sent verbatim in the X-Traversal-Connector-ID header and never match

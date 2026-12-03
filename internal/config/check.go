@@ -18,8 +18,10 @@ import (
 const maxTCPPort = 65535
 
 // check refuses settings that cannot work, alone or together. It runs after
-// derive, on the settings as the connector will use them.
-func check(s Static) error {
+// derive, on every set of settings the connector builds, whatever their
+// source.
+func check(all Settings) error {
+	s := all.Static
 	if s.EgressProxyURL != "" && (s.TraversalControllerConnectTo != "" || s.OTLPConnectTo != "") {
 		return errors.New(
 			"EGRESS_PROXY_URL cannot be combined with " +
