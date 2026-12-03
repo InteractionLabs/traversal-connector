@@ -8,6 +8,9 @@ gets its settings only from `config` and `settings`.
   tagged field in `settings/settings.go`. `Derive` (`settings/derive.go`)
   computes the settings that come from others, and `Check`
   (`settings/check.go`) refuses settings that cannot work.
+- **`overrides`** (`overrides/`) gets Traversal's overrides file from the
+  edge gateway (`overrides/fetch.go`) and reads it (`overrides/file.go`).
+  Only `config` uses it.
 
 ## Static and Runtime
 
@@ -30,7 +33,8 @@ When adding a new setting, you must consider each of these tags.
 See `settings/settings.go` for explanations of each.
 
 - `key` and `env`: its name in reports and its environment variable. Always
-  set both.
+  set both, unless only Traversal sets it: leave out `env`, and set
+  `ota:"override"`.
 - `file`: whether its environment variable names a file whose contents are
   its value. The file is read again while the connector runs.
 - `default`: its value when unset.
