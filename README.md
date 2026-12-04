@@ -298,9 +298,9 @@ docker buildx imagetools inspect "$IMAGE" --format '{{ json .Provenance }}' \
 | `MAX_RESPONSE_BODY_SIZE_MB` | `32` | Maximum size read off the wire from a response from a host your redaction rules cover, which is buffered to be redacted. A larger response is refused. Other responses stream and have no limit. |
 | `MAX_DECODED_RESPONSE_BODY_SIZE_MB` | `256` | Maximum size a compressed response may expand to when the connector decodes it to redact. A stream that expands past this is dropped rather than decoded further. |
 | `TRAVERSAL_REDACTION_MAX_CONCURRENT` | `8` | How many responses from hosts your redaction rules cover the whole connector buffers and redacts at once; each may hold `MAX_RESPONSE_BODY_SIZE_MB` plus `MAX_DECODED_RESPONSE_BODY_SIZE_MB` in memory. A response waits for a slot for what is left of `REQUEST_TIMEOUT`, then is refused as `capacity`, counted in `connector.response_refusals_total`. From 1 to 1024; any other value stops the connector starting. |
-| `TRAVERSAL_UNCOVERED_STREAM_MAX_LIFETIME` | `15m` | While any redaction rules exist, how long a long-lived response from a host no rule covers may run: an event stream (`text/event-stream`), a gRPC response, or an upgraded connection (WebSocket). Coverage is decided when a request is sent, so a rule added later for the host, by OTA or a reload, reaches such a stream only once it ends. At the cap the stream ends cleanly (an event stream's body ends, gRPC gets `UNAVAILABLE` trailers, a WebSocket closes) and its client reopens it under the rules then current. Ordinary responses, and every response while no rules exist, are not capped. `0s` turns the cap off; an invalid value stops the connector starting. |
+| `TRAVERSAL_UNCOVERED_STREAM_MAX_LIFETIME` | `15m` | While any redaction rules exist, how long a long-lived response from a host no rule covers may run: an event stream (`text/event-stream`), a gRPC response, or an upgraded connection (WebSocket). Coverage is decided when a request is sent, so a rule added later for the host, by a reload, reaches such a stream only once it ends. At the cap the stream ends cleanly (an event stream's body ends, gRPC gets `UNAVAILABLE` trailers, a WebSocket closes) and its client reopens it under the rules then current. Ordinary responses, and every response while no rules exist, are not capped. `0s` turns the cap off; an invalid value stops the connector starting. |
 | `TRAVERSAL_CONNECTOR_ID` | **required** | This connector's ID, a lower-case UUID provided by Traversal. It names the connector's tunnels. Any certificate issued to the connector's organization works, whichever connector or processor it was issued for. Startup fails if unset. |
-| `EGRESS_PROXY_URL` | (none) | An `http://` forward proxy the connector reaches Traversal through, as in 0.9.x: tunnels open with `CONNECT <controller host>:443` (credentials in the URL become `Proxy-Authorization`), and TLS, the tunnel ALPN and certificate checks run end to end inside it, so the proxy must not intercept TLS. The OTA config client and telemetry use it too. Cannot be combined with `TRAVERSAL_CONTROLLER_CONNECT_TO` or `TRAVERSAL_TUNNELS_CONNECT_TO`. It is unrelated to `TRAVERSAL_PIPES_EGRESS_PROXY`, the proxy for destinations. |
+| `EGRESS_PROXY_URL` | (none) | An `http://` forward proxy the connector reaches Traversal through, as in 0.9.x: tunnels open with `CONNECT <controller host>:443` (credentials in the URL become `Proxy-Authorization`), and TLS, the tunnel ALPN and certificate checks run end to end inside it, so the proxy must not intercept TLS. Telemetry uses it too. Cannot be combined with `TRAVERSAL_CONTROLLER_CONNECT_TO` or `TRAVERSAL_TUNNELS_CONNECT_TO`. It is unrelated to `TRAVERSAL_PIPES_EGRESS_PROXY`, the proxy for destinations. |
 
 ### mTLS to the control plane
 
@@ -388,24 +388,17 @@ dial the dial policy refuses never reaches the proxy and is not counted.
 
 ### Redaction
 
-Choose either a local TOML rules file or S3-backed remote (OTA) configuration.
-The two sources are mutually exclusive: setting `REDACTION_RULES_FILE` together
-with `TRAVERSAL_CONFIG_ENABLED=true` fails startup. Helm also rejects combining
-local redaction sources with `configUpdates.enabled: true`.
-If neither source is enabled, the connector runs without redaction.
-There is no automatic fallback between sources.
+The connector redacts responses by the rules in a local rules file. Without
+one, it runs without redaction.
 
-#### Local-file configuration
-
-Set `REDACTION_RULES_FILE` to a readable file inside the connector container.
-Leave `TRAVERSAL_CONFIG_ENABLED` unset or `false`; no remote config is fetched.
+#### Local rules file
 
 | Variable | Default | Description |
 |---|---|---|
 | `REDACTION_RULES_FILE` | (none) | Path to the local TOML rules file. Startup fails if the file cannot be read, parsed, or compiled. |
-| `REDACTION_RELOAD_INTERVAL` | `10s` | Positive duration between local-file checks. Used only when a local file is configured. |
+| `REDACTION_RELOAD_INTERVAL` | `10s` | How often the rules file is read again. |
 
-Local files use top-level `default_replacement` and `[[rules]]` tables:
+Rules files use top-level `default_replacement` and `[[rules]]` tables:
 
 ```toml
 version = "1"
@@ -427,17 +420,17 @@ hosts = ['api\.example\.com']
 ```
 
 The optional `version` string is metadata. Unknown TOML fields are ignored.
-OTA documents without top-level local rules are rejected. Every rule must set
-`type` to `regex` or `regex-structured-data`; unsupported or omitted types reject
-the entire ruleset, retaining any last-known-good rules. Field filters on `regex`
-rules are still ignored with a warning.
+Every rule must set `type` to `regex` or `regex-structured-data`; unsupported
+or omitted types reject the whole rule set. Field filters on `regex` rules are
+ignored with a warning. Errors and warnings name a rule by its name and
+position, never by its pattern.
 
-The initial rules load completes before any tunnels open. Changed file contents
-are compiled and applied atomically; unchanged content is not recompiled.
-Reload errors retain the last-known-good rules. After three consecutive reload
-failures, the connector exits; a successful read resets the failure count.
-To disable redaction without changing the selected source, replace the file
-with `rules = []`.
+The rules load before any tunnels open. The connector reads the file again
+every `REDACTION_RELOAD_INTERVAL`, and changed rules apply to the next request.
+A file that cannot be read or does not compile while the connector runs is
+refused with a warning, and the connector keeps its running rules. To disable
+redaction, replace the file with `rules = []`.
+`connector.config_rule_count` is the number of rules in force.
 
 In Helm, set `redaction.enabled: true` and exactly one of
 `redaction.rulesContent`, `redaction.existingConfigMap`, or
@@ -446,103 +439,14 @@ In Helm, set `redaction.enabled: true` and exactly one of
 local redaction and cannot be combined with another source.
 See the [chart examples](charts/traversal-connector/README.md#redaction-configuration).
 
-#### Remote configuration (S3-backed OTA)
-
-Enable OTA redaction using `TRAVERSAL_CONFIG_ENABLED=true`
-(`configUpdates.enabled: true` in Helm). The URL is derived from the validated
-controller's scheme, hostname and port, with the absolute path
-`/v1/config/<connector-id>`. Controller path prefixes, credentials, queries and
-fragments are not copied. There is no endpoint override or new network destination.
-When OTA is enabled, the connector ID must be a canonical lowercase UUID,
-matching the published object key.
-The config HTTP client reuses controller mTLS, additional trust roots,
-`EGRESS_PROXY_URL` and `TRAVERSAL_CONTROLLER_CONNECT_TO`; ambient proxy variables
-are not used and redirects are refused.
-
-| Variable | Default | Description |
-|---|---|---|
-| `TRAVERSAL_CONFIG_ENABLED` | `false` | Enable OTA polling and require a valid config document before startup. |
-| `TRAVERSAL_CONFIG_REFRESH_INTERVAL` | `30s` | Poll interval, with up to 10% jitter; positive and at most 24h. |
-
-When OTA is enabled, startup requires a valid config document **before opening
-any tunnels**. Any initial fetch failure (including 404, 403, 5xx, network errors,
-or invalid TOML/regexes) fails startup. Runtime errors or deletion retain the
-last-known-good rules **in memory** and emit warnings; there is no persistent
-local cache. After a restart, a missing or invalid config blocks startup again.
-ETags avoid downloading unchanged configs; unchanged bodies do not recompile
-rules. Responses are limited to 1 MiB and requests time out after 15 seconds.
-To intentionally run without redaction while retaining OTA polling, publish a
-valid empty-rules document; do not delete the object:
-
-```toml
-schema_version = 1
-[redaction]
-rules = []
-```
-
-If OTA configuration is not needed, leave `TRAVERSAL_CONFIG_ENABLED=false`
-(the default); no remote config fetch is performed. Local-file redaction can
-still be enabled independently.
-
-Publish through `ingestion-configs` at
-`connector/<env>/<certificate-org-id>/<connector-id>.toml`; the gateway proxies
-`connector/<certificate-org-id>/<connector-id>.toml` from S3. Publish the document
-before enabling OTA. Rules added to an initially empty document are picked up
-by polling.
-
-```toml
-schema_version = 1
-
-[redaction]
-default_replacement = "[REDACTED]"
-
-[[redaction.rules]]
-name = "ssn"
-type = "regex"
-pattern = '\b\d{3}-\d{2}-(\d{4})\b'
-replacement = "***-**-$1"
-hosts = ['.*']
-
-[[redaction.rules]]
-name = "email"
-type = "regex-structured-data"
-pattern = '[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}'
-redact_fields = ["body|message"]
-hosts = ['api\.example\.com']
-```
-
-Validate a document locally with `go run ./cmd/validate-config < config.toml`.
-This uses the same parser and compiler as the running connector, including every
-`hosts` expression even when the list also contains `.*`. CI/publication must
-pin this validator to a reviewed connector revision. Invalid regexes (including
-lookbehind) are rejected without printing rule contents.
-
-Only schema version **1** is supported. Unknown keys, unsupported rule types,
-missing `redaction.rules`, empty patterns and duplicate/empty names are rejected.
-Rule field filters are only accepted for `regex-structured-data`. Metric
-`connector.config_refresh_total` records bounded outcomes (`applied`, `unchanged`,
-`error`); missing configs count as errors. `connector.config_rule_count` and
-`connector.config_staleness_seconds` expose active rules and time since the last
-successful fetch. Applied ETags are logged, not used as metric labels.
-
-#### Switching configuration sources
-
-To switch from local files to OTA, replace the local `version` header with
-integer `schema_version = 1`, move `default_replacement` under `[redaction]`,
-and rename `[[rules]]` tables to `[[redaction.rules]]`. Publish the document,
-then remove the local settings and enable OTA in the same deployment update.
-To switch to local files, reverse this document conversion, mount the file,
-and disable OTA when enabling the local source. Source selection changes
-require restarting the connector; rule updates within a source are polled.
-
 #### Rule fields
 
 Each rule requires:
 - `name` — human-readable label used in log output.
-- `type` — `"regex"` for byte-level redaction over the full response body, or `"regex-structured-data"` for per-field redaction over JSON response bodies. Unsupported types reject the entire remote update.
+- `type` — `"regex"` for byte-level redaction over the full response body, or `"regex-structured-data"` for per-field redaction over JSON response bodies. Unsupported types reject the whole rule set.
 - `pattern` — a [RE2](https://github.com/google/re2/wiki/Syntax) regular expression.
 - `replacement` *(optional)* — replacement string; use `$1`, `$2`, … to insert numbered capture groups from the pattern. Falls back to `default_replacement`.
-- `hosts` — allowlist of RE2 patterns matched against the request **hostname** (port and userinfo stripped). The rule only fires when the hostname *fully* matches at least one pattern. A rule with no `hosts`, or `hosts = []`, covers **every** host, as in v0.9: the connector then buffers and redacts every response it carries, and logs a warning at load naming the rule by its position. Write `hosts = [".*"]` to cover every host on purpose. Each pattern is anchored to the whole hostname, so `.*github\.com` matches `api.github.com` and `github.com` but **not** `github.com.evil.com`. Applies to both rule types. Listing `.*` anywhere in the list makes the rule match every host.
+- `hosts` — allowlist of RE2 patterns matched against the request **hostname** (port and userinfo stripped). The rule only fires when the hostname *fully* matches at least one pattern. A rule with no `hosts`, or `hosts = []`, covers **every** host, as in v0.9: the connector then buffers and redacts every response it carries, and logs a warning naming the rule by its name and position. Write `hosts = [".*"]` to cover every host on purpose. Each pattern is anchored to the whole hostname, so `.*github\.com` matches `api.github.com` and `github.com` but **not** `github.com.evil.com`. Applies to both rule types. Listing `.*` anywhere in the list makes the rule match every host.
 
 Matching follows DNS rather than byte equality, so one upstream cannot be reached under a spelling that carries a different rule set. Patterns are matched **case-insensitively** (`api\.github\.com` and `API\.GITHUB\.COM` both match `API.github.com`), and a single trailing dot on the requested hostname is ignored, since it only marks the name as already absolute (`github.com.` matches `github\.com`).
 

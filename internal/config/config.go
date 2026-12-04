@@ -1,8 +1,9 @@
 // Package config loads the connector's settings, defined in package
-// settings.
+// settings, and keeps them current while the connector runs.
 package config
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -33,7 +34,7 @@ func New(s settings.Static, r settings.Runtime) *Config {
 func (c *Config) Runtime() *settings.Runtime { return c.runtime.Load() }
 
 // Loads connector settings from the environment or applies default values.
-func Load() (*Config, error) {
+func Load(ctx context.Context) (*Config, error) {
 	if envFile := os.Getenv("ENV_FILE"); envFile != "" {
 		if err := godotenv.Load(envFile); err != nil {
 			return nil, fmt.Errorf("load ENV_FILE %s: %w", envFile, err)
@@ -44,12 +45,10 @@ func Load() (*Config, error) {
 		slog.Debug("no ./.env file loaded", "error", err)
 	}
 
-	b, err := build(read(os.Getenv))
+	s, err := newSyncer(ctx, os.Getenv)
 	if err != nil {
 		return nil, err
 	}
-	for _, w := range b.warnings {
-		slog.Warn("config warning", "warning", w)
-	}
-	return New(b.static, b.runtime), nil
+	go s.run(ctx)
+	return s.cfg, nil
 }

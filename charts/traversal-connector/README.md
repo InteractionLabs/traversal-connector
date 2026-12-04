@@ -14,31 +14,12 @@ containers.
 
 ## Redaction configuration
 
-Enable OTA (`configUpdates.enabled: true`), a local source, both, or neither.
-The connector uses one source, never a merge of two:
+The connector redacts responses by the rules in a local rules file. Without
+one, it runs without redaction.
 
-1. **OTA**, when its first fetch at start succeeds;
-2. else the **local rules**, when a local source is enabled;
-3. else **no redaction**.
-
-With OTA alone, a failed first fetch stops the connector from starting, so it
-never runs unredacted. With a local source as well, it starts on the local
-rules and logs a warning instead.
-
-For remote (S3-backed OTA) configuration, the config document should be published
-before enabling polling:
+Provide inline TOML that the chart renders into a ConfigMap:
 
 ```yaml
-configUpdates:
-  enabled: true
-  refreshInterval: "30s"
-```
-
-For a local file, provide inline TOML that the chart renders into a ConfigMap:
-
-```yaml
-configUpdates:
-  enabled: false
 redaction:
   enabled: true
   reloadInterval: "10s"
@@ -56,8 +37,8 @@ Alternatively, leave `rulesContent` empty and set exactly one of
 `redaction.existingConfigMap` or `redaction.existingSecret` to a resource in the
 release namespace containing the key `redaction-rules.toml`.
 
-See the [connector redaction documentation](../../README.md#redaction) for both
-TOML formats, validation, and switching sources.
+See the [connector redaction documentation](../../README.md#redaction) for the
+TOML format and validation.
 
 ## TLS failures after restarting a connector
 

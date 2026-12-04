@@ -47,7 +47,7 @@ func TestRequestRouting(t *testing.T) {
 			r.Header.Get(rawpipe.HeaderUpstreamScheme))
 	}))
 	t.Cleanup(plain.Close)
-	h := newHarness(t, nil, nil, plain.Listener.Addr().String())
+	h := newHarness(t, nil, plain.Listener.Addr().String())
 	// get is a GET of url through a pipe to authority: h2 naming scheme in
 	// rawpipe.HeaderUpstreamScheme ("-" for none), or HTTP/1.1 in absolute
 	// form.
@@ -144,7 +144,7 @@ func TestCustomerCA(t *testing.T) {
 				s.UpstreamTLSVerify = true
 				s.UpstreamTLSCA = c.ca
 				s.RequestTimeout = 5 * time.Second
-			}), nil, srv.Listener.Addr().String())
+			}), srv.Listener.Addr().String())
 			resp, err := h.client("api.internal:443", false).Get("https://api.internal/")
 			if err != nil {
 				t.Fatal(err)
@@ -174,7 +174,7 @@ func TestStreamed(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	defer close(release)
-	h := newHarness(t, nil, nil, srv.Listener.Addr().String())
+	h := newHarness(t, nil, srv.Listener.Addr().String())
 	resp, err := h.client("events.internal:80", false).Get("http://events.internal/")
 	if err != nil {
 		t.Fatal(err)
@@ -205,8 +205,7 @@ func TestUploadStreamed(t *testing.T) {
 	h := newHarness(t, configtest.New(func(s *settings.Static, r *settings.Runtime) {
 		s.RequestTimeout = 5 * time.Second
 		r.MaxRequestBodySizeMB = 1
-	}),
-		nil, srv.Listener.Addr().String())
+	}), srv.Listener.Addr().String())
 	client := h.client("upload.internal:80", false)
 	upload := func(size int, hold bool) int64 {
 		pr, pw := io.Pipe()
@@ -262,17 +261,14 @@ func TestRedaction(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	r := redact.NewRedactor()
-	if err := r.Update(&redact.RulesFile{Version: "v1", Rules: []redact.Rule{{Name: "email",
-		Type: "regex", Pattern: `[a-z]+@[a-z.]+`, Replacement: "[REDACTED]",
-		Hosts: []string{`covered\.internal`}}}}); err != nil {
-		t.Fatal(err)
-	}
 	h := newHarness(t, configtest.New(func(s *settings.Static, r *settings.Runtime) {
 		s.RequestTimeout = 500 * time.Millisecond
 		r.MaxResponseBodySizeMB = 1
 		r.MaxDecodedResponseBodySizeMB = 4
-	}), r, srv.Listener.Addr().String())
+		r.RedactionRules = configtest.Rules(t, redact.Rule{Name: "email",
+			Type: "regex", Pattern: `[a-z]+@[a-z.]+`, Replacement: "[REDACTED]",
+			Hosts: []string{`covered\.internal`}})
+	}), srv.Listener.Addr().String())
 	client := h.client("covered.internal:80", false)
 	for _, c := range []struct {
 		path, contentType string
@@ -324,7 +320,7 @@ func TestGRPCBidi(t *testing.T) {
 	testpb.RegisterTestServiceServer(gs, echoService{})
 	go func() { _ = gs.Serve(ln) }()
 	t.Cleanup(gs.Stop)
-	h := newHarness(t, nil, nil, ln.Addr().String())
+	h := newHarness(t, nil, ln.Addr().String())
 	cc, err := grpc.NewClient("passthrough:///grpc.internal:80",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
@@ -379,7 +375,7 @@ func TestWebSocket(t *testing.T) {
 		_, _ = io.WriteString(c, strings.ToUpper(line))
 	}))
 	t.Cleanup(srv.Close)
-	h := newHarness(t, nil, nil, srv.Listener.Addr().String())
+	h := newHarness(t, nil, srv.Listener.Addr().String())
 	cfg := rawpipe.PipeClientTLS(h.tenant.Pool(), org, connector)
 	cfg.NextProtos = []string{rawpipe.ALPNHTTP1}
 	conn, err := h.open("ws.internal:80", cfg)
@@ -424,17 +420,14 @@ func TestBodyLimits(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	r := redact.NewRedactor()
-	if err := r.Update(&redact.RulesFile{Version: "v1", Rules: []redact.Rule{{Name: "email",
-		Type: "regex", Pattern: `[a-z]+@[a-z.]+`, Hosts: []string{`covered\.internal`}}}}); err != nil {
-		t.Fatal(err)
-	}
 	h := newHarness(t, configtest.New(func(s *settings.Static, r *settings.Runtime) {
 		s.RequestTimeout = 5 * time.Second
 		r.MaxRequestBodySizeMB = 1
 		r.MaxResponseBodySizeMB = 1
 		r.MaxDecodedResponseBodySizeMB = 1
-	}), r, srv.Listener.Addr().String())
+		r.RedactionRules = configtest.Rules(t, redact.Rule{Name: "email",
+			Type: "regex", Pattern: `[a-z]+@[a-z.]+`, Hosts: []string{`covered\.internal`}})
+	}), srv.Listener.Addr().String())
 	for _, c := range []struct {
 		name, method, path string
 		body               string
@@ -505,28 +498,23 @@ func TestUncoveredStreamCap(t *testing.T) {
 		<-r.Context().Done()
 	}))
 	t.Cleanup(events.Close)
-	rules := func(t *testing.T, any bool) *redact.Redactor {
-		r := redact.NewRedactor()
-		if any {
-			if err := r.Update(&redact.RulesFile{Version: "v1", Rules: []redact.Rule{{
-				Name: "email", Type: "regex", Pattern: `[a-z]+@[a-z.]+`,
-				Replacement: "[REDACTED]", Hosts: []string{`other\.internal`}}}}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return r
-	}
-	cfg := func() *config.Config {
+	// cfg has a rule for another host when anyRules is set.
+	cfg := func(t *testing.T, anyRules bool) *config.Config {
 		return configtest.New(func(s *settings.Static, r *settings.Runtime) {
 			s.RequestTimeout = 5 * time.Second
 			r.MaxResponseBodySizeMB = 1
 			r.MaxDecodedResponseBodySizeMB = 4
 			r.UncoveredStreamMaxLifetime = capped
+			if anyRules {
+				r.RedactionRules = configtest.Rules(t, redact.Rule{
+					Name: "email", Type: "regex", Pattern: `[a-z]+@[a-z.]+`,
+					Replacement: "[REDACTED]", Hosts: []string{`other\.internal`}})
+			}
 		})
 	}
 
 	t.Run("event stream", func(t *testing.T) {
-		h := newHarness(t, cfg(), rules(t, true), events.Listener.Addr().String())
+		h := newHarness(t, cfg(t, true), events.Listener.Addr().String())
 		resp, err := h.client("events.internal:80", false).Get("http://events.internal/")
 		if err != nil {
 			t.Fatal(err)
@@ -543,7 +531,7 @@ func TestUncoveredStreamCap(t *testing.T) {
 	})
 
 	t.Run("no rules, no cap", func(t *testing.T) {
-		h := newHarness(t, cfg(), rules(t, false), events.Listener.Addr().String())
+		h := newHarness(t, cfg(t, false), events.Listener.Addr().String())
 		ctx, cancel := context.WithCancel(t.Context())
 		ended := make(chan error, 1)
 		go func() {
@@ -578,7 +566,7 @@ func TestUncoveredStreamCap(t *testing.T) {
 		testpb.RegisterTestServiceServer(gs, echoService{})
 		go func() { _ = gs.Serve(ln) }()
 		t.Cleanup(gs.Stop)
-		h := newHarness(t, cfg(), rules(t, true), ln.Addr().String())
+		h := newHarness(t, cfg(t, true), ln.Addr().String())
 		cc, err := grpc.NewClient("passthrough:///grpc.internal:80",
 			grpc.WithTransportCredentials(insecure.NewCredentials()),
 			grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
@@ -620,7 +608,7 @@ func TestUncoveredStreamCap(t *testing.T) {
 			_, _ = io.Copy(io.Discard, c)
 		}))
 		t.Cleanup(ws.Close)
-		h := newHarness(t, cfg(), rules(t, true), ws.Listener.Addr().String())
+		h := newHarness(t, cfg(t, true), ws.Listener.Addr().String())
 		tlsCfg := rawpipe.PipeClientTLS(h.tenant.Pool(), org, connector)
 		tlsCfg.NextProtos = []string{rawpipe.ALPNHTTP1}
 		conn, err := h.open("ws.internal:80", tlsCfg)

@@ -32,19 +32,14 @@ func TestRefusalReasons(t *testing.T) {
 	previous := otel.GetMeterProvider()
 	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 	t.Cleanup(func() { otel.SetMeterProvider(previous) })
-	r := redact.NewRedactor()
-	if err := r.Update(&redact.RulesFile{Version: "v1", Rules: []redact.Rule{
-		{Name: "email", Type: "regex", Pattern: `[a-z]+@[a-z.]+`},
-	}}); err != nil {
-		t.Fatal(err)
-	}
 	client, err := New(
 		configtest.New(func(s *settings.Static, r *settings.Runtime) {
 			s.RequestTimeout = 50 * time.Millisecond
 			r.MaxResponseBodySizeMB = 1
 			r.MaxDecodedResponseBodySizeMB = 1
+			r.RedactionRules = configtest.Rules(t,
+				redact.Rule{Name: "email", Type: "regex", Pattern: `[a-z]+@[a-z.]+`})
 		}),
-		r,
 		nil,
 	)
 	if err != nil {
@@ -114,18 +109,14 @@ func TestRedactionConcurrency(t *testing.T) {
 	previous := otel.GetMeterProvider()
 	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 	t.Cleanup(func() { otel.SetMeterProvider(previous) })
-	r := redact.NewRedactor()
-	if err := r.Update(&redact.RulesFile{Version: "v1", Rules: []redact.Rule{
-		{Name: "email", Type: "regex", Pattern: `[a-z]+@[a-z.]+`, Replacement: "[REDACTED]"},
-	}}); err != nil {
-		t.Fatal(err)
-	}
 	const timeout = 200 * time.Millisecond
 	client, err := New(configtest.New(func(s *settings.Static, r *settings.Runtime) {
 		s.RequestTimeout = timeout
 		s.MaxConcurrentRedactions = 1
-	}),
-		r, nil)
+		r.RedactionRules = configtest.Rules(t, redact.Rule{
+			Name: "email", Type: "regex", Pattern: `[a-z]+@[a-z.]+`, Replacement: "[REDACTED]",
+		})
+	}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,9 +193,9 @@ func TestResponseHeaderTimeout(t *testing.T) {
 		return c.(*net.TCPConn), srv.Listener.Addr().String(), nil //nolint:forcetypeassert // tcp
 	}
 	const timeout = 100 * time.Millisecond
-	client, err := New(configtest.New(func(s *settings.Static, r *settings.Runtime) {
+	client, err := New(configtest.New(func(s *settings.Static, _ *settings.Runtime) {
 		s.RequestTimeout = timeout
-	}), redact.NewRedactor(), dial)
+	}), dial)
 	if err != nil {
 		t.Fatal(err)
 	}

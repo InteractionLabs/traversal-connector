@@ -1,9 +1,8 @@
-// Package jws is the compact ES256 JWS every token connector-lib verifies
-// shares: capabilities and signed configs. It parses strictly: the header
-// holds exactly alg, typ, kid and, where allowed, x5c; no key may repeat,
-// exactly or by case, at any depth of either segment; nothing may trail the
-// JSON; and every claim the claims type names is required unless tagged
-// omitempty. Signing takes any P-256 crypto.Signer; verification is
+// Package jws is the compact ES256 JWS of the capabilities connector-lib
+// verifies. It parses strictly: the header holds exactly alg, typ, kid and,
+// where allowed, x5c; no key may repeat, exactly or by case, at any depth of
+// either segment; nothing may trail the JSON; and every claim the claims type
+// names is required unless tagged omitempty. Signing takes any P-256 crypto.Signer; verification is
 // golang-jwt's.
 //
 // testdata/vectors.json holds golden tokens and the verdict each must get,

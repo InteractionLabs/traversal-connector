@@ -2,10 +2,12 @@
 package configtest
 
 import (
+	"testing"
 	"time"
 
 	"github.com/InteractionLabs/traversal-connector/internal/config"
 	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
+	"github.com/InteractionLabs/traversal-connector/internal/redact"
 )
 
 // New is a Config whose settings the connector's tests rely on start at
@@ -31,4 +33,15 @@ func New(edit func(*settings.Static, *settings.Runtime)) *config.Config {
 	}
 	edit(&s, &r)
 	return config.New(s, r)
+}
+
+// Rules is rules compiled, as a Runtime's RedactionRules; t fails if they do
+// not compile.
+func Rules(t testing.TB, rules ...redact.Rule) redact.Rules {
+	t.Helper()
+	compiled, err := redact.Compile(redact.RulesFile{Rules: rules})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return compiled
 }
