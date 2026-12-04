@@ -7,7 +7,6 @@ import (
 	"maps"
 	"math/rand/v2"
 	"slices"
-	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -27,20 +26,39 @@ const instrumentationName = "traversal-connector/config"
 // runtime updates apply whole or not at all.  Failed updates
 // generate a warning and do not kill the connector.
 type syncer struct {
-	cfg    *Config
-	getenv func(string) string
+	cfg *Config
 	// fetch gets the overrides file; nil with TRAVERSAL_CONFIG_ENABLED off.
 	fetch *overrides.Fetcher
-	// overrides are the last overrides file fetched.
-	overrides overrides.File
 
 	// latest are the inputs last built, applied or refused, so inputs that
 	// have not changed are not built, or warned about, again.
 	latest inputs
 	// applied are the inputs the running settings were built from.
 	applied inputs
-	// refused is whether latest were refused, for the refused gauge.
-	refused atomic.Bool
+
+	// view is the rest of its state, which it publishes for Describe.
+	view
+}
+
+// view is where the running settings came from, and what a restart would
+// change, as Describe reports them.
+type view struct {
+	getenv func(string) string
+	// overrides are the last overrides file fetched, applied or refused.
+	overrides overrides.File
+	// pending are the Static settings applied built: what a restart would run.
+	pending settings.Static
+	// refused is whether latest were refused.
+	refused bool
+}
+
+// publish shows Describe and the refused gauge the syncer's view. They run
+// on other goroutines, so each gets a copy, as with the Runtime settings. A
+// report taken during an update may pair the new Runtime settings with the
+// old view; the next one will not.
+func (s *syncer) publish() {
+	v := s.view
+	s.cfg.view.Store(&v)
 }
 
 // newSyncer builds the settings the connector starts on. With
@@ -49,7 +67,7 @@ type syncer struct {
 // build stop startup, since starting without them could undo a fix or drop
 // redaction rules.
 func newSyncer(ctx context.Context, getenv func(string) string) (*syncer, error) {
-	s := &syncer{getenv: getenv}
+	s := &syncer{view: view{getenv: getenv}}
 	// The local settings must build on their own: the fetch needs some of
 	// them, such as the controller URL.
 	in := read(getenv, overrides.File{})
@@ -73,11 +91,12 @@ func newSyncer(ctx context.Context, getenv func(string) string) (*syncer, error)
 		}
 	}
 	logWarnings(ctx, b.warnings)
-	s.cfg, s.latest, s.applied = New(b.static, b.runtime), in, in
+	s.cfg, s.latest, s.applied, s.pending = New(b.static, b.runtime), in, in, b.static
+	s.publish()
 
 	err = otlp.NewObservableGauge(otel.Meter(instrumentationName), telemetry.MetricConfigRefused,
 		func() int64 {
-			if s.refused.Load() {
+			if s.cfg.view.Load().refused {
 				return 1
 			}
 			return 0
@@ -143,6 +162,7 @@ func (s *syncer) refresh(ctx context.Context) {
 // at the next restart. Ones that do not are refused, and the running
 // settings stay.
 func (s *syncer) apply(ctx context.Context) {
+	defer s.publish() // even when the inputs have not changed, the overrides may have
 	in := read(s.getenv, s.overrides)
 	if maps.Equal(in, s.latest) {
 		return
@@ -155,15 +175,14 @@ func (s *syncer) apply(ctx context.Context) {
 		_, err = settings.Check(s.cfg.Static, next.runtime)
 	}
 	if err != nil {
-		s.refused.Store(true)
+		s.refused = true
 		slog.WarnContext(ctx, "settings refused; keeping the running ones", "error", err)
 		return
 	}
 	if now, atRestart := changed(s.applied, in); len(now)+len(atRestart) > 0 {
 		slog.InfoContext(ctx, "settings changed", "keys", now, "keys_at_next_restart", atRestart)
 	}
-	s.applied = in
-	s.refused.Store(false)
+	s.applied, s.pending, s.refused = in, next.static, false
 	s.cfg.runtime.Store(&next.runtime)
 	logWarnings(ctx, next.warnings)
 }

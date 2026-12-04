@@ -80,7 +80,7 @@ func newHarness(t *testing.T, cfg *config.Config, dest string) *harness {
 	h.tunnels = &Tunnels{Hello: rawpipe.Hello{ConnectorID: connector, Kids: []string{"k"}},
 		Count: 1, Server: &Server{ConnectorID: connector, Verifier: verifier, Upstream: up,
 			Certificate: cert, MaxPipes: 16, metrics: testMetrics(t),
-			Runtime: cfg.Runtime,
+			Runtime: cfg.Runtime, Describe: cfg.Describe,
 			Ready: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = io.WriteString(w, `{"status":"ready"}`)
 			}),

@@ -2,6 +2,7 @@ package pipeserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -44,6 +45,30 @@ func TestPipeRefusals(t *testing.T) {
 	h.tunnels.Server.pipes.Drain()
 	if r := refusal("db.internal:443", h.token("db.internal", 443)); r != rawpipe.Draining {
 		t.Errorf("draining: %s", r)
+	}
+}
+
+// TestDescribe: the edge controller's Describe request gets the connector's
+// configuration report, as JSON, whatever the tunnel is doing.
+func TestDescribe(t *testing.T) {
+	h := newHarness(t, nil, "127.0.0.1:1")
+	h.tunnels.Server.pipes.Drain()
+	req, _ := http.NewRequest(rawpipe.DescribeMethod, "http://tunnel/", http.NoBody)
+	resp, err := h.cc.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var report struct {
+		Settings map[string]struct{ Active string } `json:"settings"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&report); err != nil ||
+		resp.StatusCode != http.StatusOK ||
+		resp.Header.Get("Content-Type") != "application/json" {
+		t.Fatalf("%s %s: %v", resp.Status, resp.Header.Get("Content-Type"), err)
+	}
+	if got := report.Settings["requestTimeout"].Active; got != "5s" {
+		t.Errorf("requestTimeout is %q, want the harness's 5s", got)
 	}
 }
 

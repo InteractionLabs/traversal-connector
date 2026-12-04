@@ -20,6 +20,9 @@ type Config struct {
 	Static settings.Static
 	// Runtime settings that may update while the process runs.
 	runtime atomic.Pointer[settings.Runtime]
+	// view is where the settings came from, for Describe, as the syncer last
+	// published it; nil for a Config from New.
+	view atomic.Pointer[view]
 }
 
 // Constructs a Config object. This constructor is exported for tests.
