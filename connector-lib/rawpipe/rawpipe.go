@@ -19,25 +19,41 @@ import (
 // Tunnel protocol. A connector dials the controller host with ALPN, writes
 // its preface line (WritePreface), then serves HTTP/2: the edge controller
 // opens one CONNECT stream per pipe. A DrainMethod request asks the
-// connector for a replacement tunnel.
+// connector for a replacement tunnel. A connector too old for a method
+// answers it as any request that is not a CONNECT: ProtocolError, or
+// Draining while it stops.
 const (
 	ALPN        = "x-traversal-tunnel"
 	Preface     = "TRAVERSAL-TUNNEL/1"
 	DrainMethod = "TRAVERSAL-DRAIN"
+	// DescribeMethod asks for the connector's configuration: it answers 200
+	// with a JSON report whose shape is the connector's own, and which never
+	// holds a secret.
+	DescribeMethod = "TRAVERSAL-DESCRIBE"
+	// RestartMethod asks the connector to restart: it answers 202, then
+	// stops as on SIGTERM, draining first, and its container's restart
+	// policy starts it again. Asking again while it stops changes nothing.
+	RestartMethod = "TRAVERSAL-RESTART"
 	// MaxPrefaceLen bounds a preface line, its newline included.
 	MaxPrefaceLen = 512
 )
 
 // A preface line is Preface, a space, the connector ID, then optional
-// space-separated key=value fields:
+// space-separated key=value fields, all on one line:
 //
 //	TRAVERSAL-TUNNEL/1 <connector-id> roots=<fingerprint>,... kids=<kid>,...
+//	version=<release> commit=<sha> pod=<name> boot=<uuid>
 //
 // roots and kids name the capability trust the connector has loaded, each a
-// comma-separated list; a field whose list is empty is left out.
+// comma-separated list; a field whose list is empty is left out. The others
+// each hold one value (Hello), and are left out when empty.
 const (
-	prefaceRoots = "roots"
-	prefaceKids  = "kids"
+	prefaceRoots   = "roots"
+	prefaceKids    = "kids"
+	prefaceVersion = "version"
+	prefaceCommit  = "commit"
+	prefacePod     = "pod"
+	prefaceBoot    = "boot"
 )
 
 // Hello is what a preface line reports.
@@ -46,6 +62,12 @@ type Hello struct {
 	// Roots and Kids are the capability trust the connector has loaded: each
 	// root's RootFingerprint, and the pinned keys' IDs.
 	Roots, Kids []string
+	// Version is the connector's release, such as v0.12.0, and Commit the
+	// git commit it was built from. Pod is its host name, the pod's name in
+	// Kubernetes. Boot is a random UUID the connector makes once per process
+	// start, so a restarted pod's tunnels report a new one. None of them
+	// ever stops a tunnel (WritePreface).
+	Version, Commit, Pod, Boot string
 }
 
 // RootFingerprint names a capability root in a preface: the first 16 hex
@@ -58,12 +80,32 @@ func RootFingerprint(der []byte) string {
 // WritePreface writes h's preface line. It refuses a line ParsePreface would
 // not read back: a connector ID that is not a lower-case UUID, a root or kid
 // that is empty or holds a space, comma or control byte, or a line over
-// MaxPrefaceLen.
+// MaxPrefaceLen. Version, Commit, Pod and Boot never refuse it: one that is
+// not such a value, or would push the line over MaxPrefaceLen, is left out
+// (Hello.Omitted).
 func WritePreface(w io.Writer, h Hello) error {
-	if !IsConnectorID(h.ConnectorID) {
-		return fmt.Errorf("rawpipe: preface: %q is not a connector ID", h.ConnectorID)
+	line, _, err := h.line()
+	if err != nil {
+		return err
 	}
-	line := Preface + " " + h.ConnectorID
+	_, err = io.WriteString(w, line)
+	return err
+}
+
+// Omitted are the keys of h's single-value fields that are set but that
+// WritePreface leaves out of its line, so a connector can warn about them.
+func (h Hello) Omitted() []string {
+	_, omitted, _ := h.line()
+	return omitted
+}
+
+// line is h's preface line, its newline included, and the keys of the set
+// single-value fields it leaves out.
+func (h Hello) line() (line string, omitted []string, _ error) {
+	if !IsConnectorID(h.ConnectorID) {
+		return "", nil, fmt.Errorf("rawpipe: preface: %q is not a connector ID", h.ConnectorID)
+	}
+	line = Preface + " " + h.ConnectorID
 	for _, f := range []struct {
 		key    string
 		values []string
@@ -73,16 +115,28 @@ func WritePreface(w io.Writer, h Hello) error {
 		}
 		for _, v := range f.values {
 			if !prefaceValue(v) {
-				return fmt.Errorf("rawpipe: preface: %s value %q", f.key, v)
+				return "", nil, fmt.Errorf("rawpipe: preface: %s value %q", f.key, v)
 			}
 		}
 		line += " " + f.key + "=" + strings.Join(f.values, ",")
 	}
-	if line += "\n"; len(line) > MaxPrefaceLen {
-		return fmt.Errorf("rawpipe: preface: %d bytes, over %d", len(line), MaxPrefaceLen)
+	for _, f := range []struct{ key, value string }{
+		{prefaceVersion, h.Version}, {prefaceCommit, h.Commit},
+		{prefacePod, h.Pod}, {prefaceBoot, h.Boot},
+	} {
+		field := " " + f.key + "=" + f.value
+		switch {
+		case f.value == "":
+		case !prefaceValue(f.value) || len(line)+len(field)+len("\n") > MaxPrefaceLen:
+			omitted = append(omitted, f.key)
+		default:
+			line += field
+		}
 	}
-	_, err := io.WriteString(w, line)
-	return err
+	if line += "\n"; len(line) > MaxPrefaceLen {
+		return "", nil, fmt.Errorf("rawpipe: preface: %d bytes, over %d", len(line), MaxPrefaceLen)
+	}
+	return line, omitted, nil
 }
 
 // ParsePreface reads a preface line, with or without its newline. It is
@@ -112,6 +166,14 @@ func ParsePreface(line string) (Hello, bool) {
 			h.Roots = list
 		case prefaceKids:
 			h.Kids = list
+		case prefaceVersion:
+			h.Version = value
+		case prefaceCommit:
+			h.Commit = value
+		case prefacePod:
+			h.Pod = value
+		case prefaceBoot:
+			h.Boot = value
 		}
 	}
 	return h, true
