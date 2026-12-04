@@ -198,19 +198,15 @@ otel:
         memory: 256Mi
 
 # ─── Remote config overrides (opt-in) ───────────────────────────────────────
-# Lets Traversal override the connector's settings and redaction rules. The
-# connector fetches /v1/config-overrides/<connectorID> from the controller
-# origin at startup, and does not start if the fetch fails or the overrides do
-# not apply; with no overrides file, it starts on these values. While running
-# it fetches again every refreshInterval. See the repository README.
+# Lets Traversal override the connector's settings without a redeploy. See the
+# repository README.
 configUpdates:
   enabled: false
   refreshInterval: "30s"
 
 # ─── Local-file redaction (opt-in) ───────────────────────────────────────────
-# Set enabled: true and exactly one source. With configUpdates.enabled,
-# Traversal can override these rules; an override replaces them entirely. See
-# the repository README for the TOML format.
+# Set enabled: true and exactly one source. See the repository README for the
+# TOML format.
 redaction:
   enabled: false
   # How many responses from covered hosts the connector buffers and redacts at

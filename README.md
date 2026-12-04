@@ -388,10 +388,9 @@ dial the dial policy refuses never reaches the proxy and is not counted.
 
 ### Redaction
 
-The connector redacts responses by one set of rules: the local rules file's,
-or, when Traversal overrides `redaction.rules`, the override's, which replace
-the file's rules entirely. With neither, it runs without redaction. See
-[Remote config overrides](#remote-config-overrides).
+The connector redacts responses by the rules in a local rules file. With
+[remote config overrides](#remote-config-overrides) on, Traversal can replace
+those rules.
 
 #### Local rules file
 
