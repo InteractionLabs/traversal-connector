@@ -631,9 +631,10 @@ the connector refuses to start without it.
 | `TRAVERSAL_DISABLE_TELEMETRY` | `false` | Opts out of all telemetry export. **Strongly discouraged**. Traversal cannot diagnose or assist with issues in a deployment that reports nothing. |
 
 Point all three endpoints either at a collector you operate or at the ingest
-endpoints supplied with your deployment. Their shape follows the protocol: `grpc`
-takes a host and port and names the signal in the request
-(`https://collector.example.com:4317`), while `http/*` names it in the path
+endpoints supplied with your deployment. Their shape follows the transport: `grpc`
+and `http/protobuf` export over gRPC, which takes a host and port and names the
+signal in the request (`https://collector.example.com:4317`), while `http/json`
+exports over OTLP/HTTP, which names it in the path
 (`https://collector.example.com/v1/metrics`). The deployment chart fills these in;
 a deployment that sets the environment directly has to provide them.
 
@@ -644,8 +645,9 @@ logical endpoint while connecting to
 `telemetry-istio.traversal-gateways.svc.cluster.local:443`. With direct export,
 the connector receives `OTEL_EXPORTER_OTLP_CONNECT_TO`. With the chart's
 sidecar enabled, the connector continues exporting to loopback; the override is
-applied only to Alloy's remote endpoint while Alloy preserves the logical gRPC
-authority and TLS server name. Custom CA material remains additive to system
+applied only to Alloy's remote endpoint while Alloy preserves the logical
+authority (gRPC `:authority` or HTTP `Host`) and TLS server name. Alloy forwards
+over the same transport the connector would use directly. Custom CA material remains additive to system
 roots in both modes.
 
 Startup rejects a telemetry configuration that would export nothing or export in

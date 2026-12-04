@@ -1,4 +1,6 @@
 {{- if include "traversal-connector.sidecarEnabled" . }}
+{{- $grpc := eq (include "traversal-connector.otlpTransport" .) "grpc" }}
+{{- $exporter := ternary "otlp" "otlphttp" $grpc }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -212,9 +214,9 @@ data:
       timeout         = "5s"
       send_batch_size = 1000
       output {
-        metrics = [otelcol.exporter.otlp.telemetry.input]
-        traces  = [otelcol.exporter.otlp.telemetry.input]
-        logs    = [otelcol.exporter.otlp.telemetry.input]
+        metrics = [otelcol.exporter.{{ $exporter }}.telemetry.input]
+        traces  = [otelcol.exporter.{{ $exporter }}.telemetry.input]
+        logs    = [otelcol.exporter.{{ $exporter }}.telemetry.input]
       }
     }
 
@@ -224,10 +226,23 @@ data:
       directory = "/var/lib/telemetry-sidecar/queue"
     }
 
-    otelcol.exporter.otlp "telemetry" {
+    // Egress uses the transport otel.protocol selects for the connector. OTLP/HTTP
+    // bodies are protobuf, as the connector's own HTTP exporter sends them, so
+    // the endpoint receives the same requests with or without this sidecar.
+    otelcol.exporter.{{ $exporter }} "telemetry" {
+      {{- if not $grpc }}
+      encoding         = "proto"
+      metrics_endpoint = sys.env("OTLP_EGRESS_METRICS_ENDPOINT")
+      traces_endpoint  = sys.env("OTLP_EGRESS_TRACES_ENDPOINT")
+      logs_endpoint    = sys.env("OTLP_EGRESS_LOGS_ENDPOINT")
+      {{- end }}
       client {
         endpoint = sys.env("OTLP_EGRESS_ENDPOINT")
+        {{- if $grpc }}
         authority = sys.env("OTLP_EGRESS_AUTHORITY")
+        {{- else }}
+        headers  = { "Host" = sys.env("OTLP_EGRESS_AUTHORITY") }
+        {{- end }}
         tls {
           cert_file = "{{ include "traversal-connector.controllerTLSDir" . }}/tls.crt"
           key_file  = "{{ include "traversal-connector.controllerTLSDir" . }}/tls.key"

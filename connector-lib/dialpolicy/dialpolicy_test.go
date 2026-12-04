@@ -116,6 +116,42 @@ func TestEmbeddedIPv4(t *testing.T) {
 	}
 }
 
+// TestReservedRanges: multicast and limited broadcast are forbidden, in every
+// form; the rest of 240.0.0.0/4 is private space some networks use, so it is
+// allowed.
+func TestReservedRanges(t *testing.T) {
+	p := &Policy{deny: forbiddenPrefixes}
+	for addr, want := range map[string]bool{
+		"223.255.255.255":          false,
+		"224.0.0.0":                true, // multicast
+		"239.255.255.255":          true,
+		"240.0.0.0":                false, // 240.0.0.0/4
+		"240.240.0.1":              false,
+		"255.255.255.254":          false,
+		"255.255.255.255":          true,  // limited broadcast
+		"::ffff:240.240.0.1":       false, // IPv4-mapped
+		"::ffff:224.0.0.1":         true,
+		"::ffff:255.255.255.255":   true,
+		"64:ff9b::f0f0:1":          false, // NAT64 /96: 240.240.0.1
+		"64:ff9b::e000:1":          true,  // NAT64 /96: 224.0.0.1
+		"64:ff9b::ffff:ffff":       true,  // NAT64 /96: 255.255.255.255
+		"2002:f0f0:1::1":           false, // 6to4: 240.240.0.1
+		"2002:e000:1::1":           true,  // 6to4: 224.0.0.1
+		"2002:ffff:ffff::1":        true,  // 6to4: 255.255.255.255
+		"2001:0:0:0:0:0:f0f:fffe":  false, // Teredo: inverted 240.240.0.1
+		"2001:0:0:0:0:0:1fff:fffe": true,  // Teredo: inverted 224.0.0.1
+		"2001:0:0:0:0:0:0:0":       true,  // Teredo: inverted 255.255.255.255
+		"2001:0:0:0:0:0:0:1":       false, // Teredo: inverted 255.255.255.254
+		"64:ff9b:1:f0f0:0:100::":   false, // NAT64 /48: 240.240.0.1
+		"64:ff9b:1:e000:0:100::":   true,  // NAT64 /48: 224.0.0.1
+		"64:ff9b:1:ffff:ff:ff00::": true,  // NAT64 /48: 255.255.255.255
+	} {
+		if got := p.forbidden(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("%s: forbidden = %v, want %v", addr, got, want)
+		}
+	}
+}
+
 // TestExtraForbidden: an operator's prefixes join the deny list, for literals,
 // resolved names and the IPv6 forms that embed an IPv4 address.
 func TestExtraForbidden(t *testing.T) {

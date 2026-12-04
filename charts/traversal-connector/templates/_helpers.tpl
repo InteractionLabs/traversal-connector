@@ -169,20 +169,27 @@ true
 {{- end -}}
 {{- end -}}
 
-{{- /* Resolved OTLP endpoint for one signal ("metrics" | "traces" | "logs"),
-       falling back to Traversal's hosted ingest when unset.
+{{- /* The OTLP transport otel.protocol selects, "grpc" or "http", as the
+       connector maps it: grpc and http/protobuf export over gRPC, and http/json
+       or no value over OTLP/HTTP. The forwarder sidecar egresses over the same
+       transport, so the endpoints receive the same thing with it on or off. */}}
+{{- define "traversal-connector.otlpTransport" -}}
+{{- if has (.Values.otel.protocol | default "" | toString) (list "grpc" "http/protobuf") -}}
+grpc
+{{- else -}}
+http
+{{- end -}}
+{{- end -}}
 
-       The default's shape follows the transport: OTLP/gRPC takes a host:port and
-       names the signal in the request, while OTLP/HTTP names it in the path. The
-       forwarder sidecar egresses over gRPC regardless of otel.protocol — that
-       setting governs only the in-pod loopback hop — so an enabled sidecar pins
-       the gRPC form. */}}
+{{- /* Resolved OTLP endpoint for one signal ("metrics" | "traces" | "logs"),
+       falling back to Traversal's hosted ingest when unset. The default's shape
+       follows the transport: OTLP/gRPC takes a host:port and names the signal in
+       the request, while OTLP/HTTP names it in the path. */}}
 {{- define "traversal-connector.otlpEndpoint" -}}
-{{- $otel := .root.Values.otel -}}
-{{- $explicit := index $otel (printf "%sEndpoint" .signal) -}}
+{{- $explicit := index .root.Values.otel (printf "%sEndpoint" .signal) -}}
 {{- if $explicit -}}
 {{- $explicit -}}
-{{- else if or (include "traversal-connector.sidecarEnabled" .root) (not (hasPrefix "http/" $otel.protocol)) -}}
+{{- else if eq (include "traversal-connector.otlpTransport" .root) "grpc" -}}
 https://telemetry.traversal.com:4317
 {{- else -}}
 https://telemetry.traversal.com/v1/{{ .signal }}

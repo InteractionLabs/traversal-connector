@@ -139,7 +139,10 @@ disableTelemetry: false     # → TRAVERSAL_DISABLE_TELEMETRY (only set when tru
 
 otel:
   serviceName: "traversal-connector"  # OTEL_SERVICE_NAME
-  protocol: "grpc"                    # OTEL_EXPORTER_OTLP_PROTOCOL: grpc | http/protobuf | http/json
+  # grpc and http/protobuf export over OTLP/gRPC; http/json exports over
+  # OTLP/HTTP, with protobuf bodies. The sidecar below egresses the same way.
+  # Endpoints set for gRPC (host:port, no path) need protocol: grpc.
+  protocol: "http/json"               # OTEL_EXPORTER_OTLP_PROTOCOL: grpc | http/protobuf | http/json
 
   # Optional curl --connect-to-style host:port override shared by logs, metrics,
   # and traces; all three logical endpoints must therefore be reachable through
@@ -150,12 +153,12 @@ otel:
   # the connector.
   connectTo: ""                       # OTEL_EXPORTER_OTLP_CONNECT_TO (direct export only)
 
-  # Endpoints default to Traversal's hosted ingest — grpc to
-  # telemetry.traversal.com:4317, http/* to telemetry.traversal.com/v1/{signal}.
-  # Override all three to route through a collector you operate instead. Each
-  # resolved endpoint must be an https:// URL, or install fails: unless
-  # disableTelemetry is set, a connector that exports nowhere is not a supported
-  # configuration.
+  # Endpoints default to Traversal's hosted ingest, in the transport's shape:
+  # telemetry.traversal.com:4317 over gRPC, telemetry.traversal.com/v1/{signal}
+  # over OTLP/HTTP. Override all three to route through a collector you operate
+  # instead. Each resolved endpoint must be an https:// URL, and over OTLP/HTTP
+  # must name the signal in its path, or install fails: unless disableTelemetry
+  # is set, a connector that exports nowhere is not a supported configuration.
   metricsEndpoint: ""      # OTEL_EXPORTER_OTLP_METRICS_ENDPOINT
   tracesEndpoint: ""       # OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
   logsEndpoint: ""         # OTEL_EXPORTER_OTLP_LOGS_ENDPOINT
@@ -167,12 +170,10 @@ otel:
   # endpoints above over the connector's controllerTLS identity. Direct export
   # (below settings) is used when this is disabled.
   #
-  # Egress is OTLP/gRPC: the otel.*Endpoint the sidecar forwards to must be a
-  # gRPC OTLP endpoint, which is why an enabled sidecar defaults those endpoints
-  # to the gRPC form regardless of otel.protocol — that setting governs only the
-  # connector→sidecar loopback hop, not this egress. Only the defaults follow the
-  # sidecar's transport, so an endpoint set explicitly here must be host:port
-  # shaped; a path-bearing one is rejected at install.
+  # The sidecar forwards over the transport otel.protocol selects, to the same
+  # endpoints, so they receive the same telemetry with the sidecar on or off.
+  # The loopback hop from the connector is always OTLP/HTTP. The three
+  # endpoints must share one host and port, and over gRPC they take no path.
   #
   # The queue is disk-backed on an emptyDir, so buffered telemetry survives a
   # sidecar process/container restart but is lost on pod eviction or reschedule
