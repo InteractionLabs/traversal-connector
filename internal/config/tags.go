@@ -37,8 +37,9 @@ func fields(b *built) []field {
 
 // fill sets every setting in b from its input, or from its default when the
 // input is empty. A file that could not be read is an error. So is a value
-// that does not parse, unless the setting has invalid:"default": it then runs
-// its default, and ignored says why. A required setting unset is an error.
+// that does not parse, unless the setting has invalid:"default" and the value
+// is local: it then runs its default, and ignored says why. An override is
+// never lenient. A required setting unset is an error.
 func fill(b *built, in inputs) (ignored []error, _ error) {
 	var errs []error
 	for _, f := range fields(b) {
@@ -51,7 +52,7 @@ func fill(b *built, in inputs) (ignored []error, _ error) {
 			raw = f.tag.Get("default")
 		}
 		err := f.set(raw)
-		if err != nil && f.tag.Get("invalid") == "default" {
+		if err != nil && !in[f.key()].override && f.tag.Get("invalid") == "default" {
 			ignored = append(ignored, fmt.Errorf("%w; running its default", err))
 			err = f.set(f.tag.Get("default"))
 		}
@@ -64,8 +65,11 @@ func fill(b *built, in inputs) (ignored []error, _ error) {
 	return ignored, errors.Join(errs...)
 }
 
-// key is the setting's name in reports.
+// key is the setting's name in reports and overrides.
 func (f field) key() string { return f.tag.Get("key") }
+
+// overridable is whether Traversal may override the setting.
+func (f field) overridable() bool { return f.tag.Get("ota") == "override" }
 
 // env is the setting's first environment variable, the one documented.
 func (f field) env() string {

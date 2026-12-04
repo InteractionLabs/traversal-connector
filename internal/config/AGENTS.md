@@ -8,6 +8,9 @@ gets its settings only from `config` and `settings`.
   tagged field in `settings/settings.go`. `Derive` (`settings/derive.go`)
   computes the settings that come from others, and `Check`
   (`settings/check.go`) refuses settings that cannot work.
+- **`overrides`** (`overrides/`) gets Traversal's overrides file from the
+  edge gateway (`overrides/fetch.go`) and reads it (`overrides/file.go`).
+  Only `config` uses it.
 
 ## Static and Runtime
 

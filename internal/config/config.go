@@ -34,6 +34,9 @@ func New(s settings.Static, r settings.Runtime) *Config {
 func (c *Config) Runtime() *settings.Runtime { return c.runtime.Load() }
 
 // Loads connector settings from the environment or applies default values.
+// If TRAVERSAL_CONFIG_ENABLED is set, it also fetches config overrides from
+// the control-plane and applies them. Remote overrides are applied before
+// Load returns and are periodically refreshed thereafter.
 func Load(ctx context.Context) (*Config, error) {
 	if envFile := os.Getenv("ENV_FILE"); envFile != "" {
 		if err := godotenv.Load(envFile); err != nil {

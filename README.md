@@ -298,9 +298,9 @@ docker buildx imagetools inspect "$IMAGE" --format '{{ json .Provenance }}' \
 | `MAX_RESPONSE_BODY_SIZE_MB` | `32` | Maximum size read off the wire from a response from a host your redaction rules cover, which is buffered to be redacted. A larger response is refused. Other responses stream and have no limit. |
 | `MAX_DECODED_RESPONSE_BODY_SIZE_MB` | `256` | Maximum size a compressed response may expand to when the connector decodes it to redact. A stream that expands past this is dropped rather than decoded further. |
 | `TRAVERSAL_REDACTION_MAX_CONCURRENT` | `8` | How many responses from hosts your redaction rules cover the whole connector buffers and redacts at once; each may hold `MAX_RESPONSE_BODY_SIZE_MB` plus `MAX_DECODED_RESPONSE_BODY_SIZE_MB` in memory. A response waits for a slot for what is left of `REQUEST_TIMEOUT`, then is refused as `capacity`, counted in `connector.response_refusals_total`. From 1 to 1024; any other value stops the connector starting. |
-| `TRAVERSAL_UNCOVERED_STREAM_MAX_LIFETIME` | `15m` | While any redaction rules exist, how long a long-lived response from a host no rule covers may run: an event stream (`text/event-stream`), a gRPC response, or an upgraded connection (WebSocket). Coverage is decided when a request is sent, so a rule added later for the host, by a reload, reaches such a stream only once it ends. At the cap the stream ends cleanly (an event stream's body ends, gRPC gets `UNAVAILABLE` trailers, a WebSocket closes) and its client reopens it under the rules then current. Ordinary responses, and every response while no rules exist, are not capped. `0s` turns the cap off; an invalid value stops the connector starting. |
+| `TRAVERSAL_UNCOVERED_STREAM_MAX_LIFETIME` | `15m` | While any redaction rules exist, how long a long-lived response from a host no rule covers may run: an event stream (`text/event-stream`), a gRPC response, or an upgraded connection (WebSocket). Coverage is decided when a request is sent, so a rule added later for the host, by an override or a reload, reaches such a stream only once it ends. At the cap the stream ends cleanly (an event stream's body ends, gRPC gets `UNAVAILABLE` trailers, a WebSocket closes) and its client reopens it under the rules then current. Ordinary responses, and every response while no rules exist, are not capped. `0s` turns the cap off; an invalid value stops the connector starting. |
 | `TRAVERSAL_CONNECTOR_ID` | **required** | This connector's ID, a lower-case UUID provided by Traversal. It names the connector's tunnels. Any certificate issued to the connector's organization works, whichever connector or processor it was issued for. Startup fails if unset. |
-| `EGRESS_PROXY_URL` | (none) | An `http://` forward proxy the connector reaches Traversal through, as in 0.9.x: tunnels open with `CONNECT <controller host>:443` (credentials in the URL become `Proxy-Authorization`), and TLS, the tunnel ALPN and certificate checks run end to end inside it, so the proxy must not intercept TLS. Telemetry uses it too. Cannot be combined with `TRAVERSAL_CONTROLLER_CONNECT_TO` or `TRAVERSAL_TUNNELS_CONNECT_TO`. It is unrelated to `TRAVERSAL_PIPES_EGRESS_PROXY`, the proxy for destinations. |
+| `EGRESS_PROXY_URL` | (none) | An `http://` forward proxy the connector reaches Traversal through, as in 0.9.x: tunnels open with `CONNECT <controller host>:443` (credentials in the URL become `Proxy-Authorization`), and TLS, the tunnel ALPN and certificate checks run end to end inside it, so the proxy must not intercept TLS. The config overrides fetch and telemetry use it too. Cannot be combined with `TRAVERSAL_CONTROLLER_CONNECT_TO` or `TRAVERSAL_TUNNELS_CONNECT_TO`. It is unrelated to `TRAVERSAL_PIPES_EGRESS_PROXY`, the proxy for destinations. |
 
 ### mTLS to the control plane
 
@@ -388,8 +388,9 @@ dial the dial policy refuses never reaches the proxy and is not counted.
 
 ### Redaction
 
-The connector redacts responses by the rules in a local rules file. Without
-one, it runs without redaction.
+The connector redacts responses by the rules in a local rules file. With
+[remote config overrides](#remote-config-overrides) on, Traversal can replace
+those rules.
 
 #### Local rules file
 
@@ -516,6 +517,22 @@ also stops advertising `Accept-Ranges`, since a range request would be refused.
 Regardless of rules, `connector.response_content_encoding_total` reports the
 coding of every upstream response, so a deployment can see which of its
 upstreams would be affected before configuring anything.
+
+### Remote config overrides
+
+With `TRAVERSAL_CONFIG_ENABLED=true` (`configUpdates.enabled: true` in Helm),
+Traversal can override the connector's settings without a redeploy.
+When turned off, the connector fetches nothing and runs only on its local settings.
+
+| Variable | Default | Description |
+|---|---|---|
+| `TRAVERSAL_CONFIG_ENABLED` | `false` | Fetch Traversal's overrides at startup and apply them, then keep them current. |
+| `TRAVERSAL_CONFIG_REFRESH_INTERVAL` | `30s` | How often overrides are fetched while running; positive and at most 24h. |
+
+The connector fetches `/v1/config-overrides/<connector-id>` from the controller's
+origin (its scheme, host and port), over the same mTLS, extra trust roots,
+`EGRESS_PROXY_URL` and `TRAVERSAL_CONTROLLER_CONNECT_TO` as its tunnels. It never
+follows a redirect.
 
 ### Telemetry (OpenTelemetry)
 

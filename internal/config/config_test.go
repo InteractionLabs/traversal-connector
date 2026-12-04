@@ -92,6 +92,7 @@ func defaults() (settings.Static, settings.Runtime) {
 		MaxDecodedResponseBodySizeMB: 256,
 		UncoveredStreamMaxLifetime:   15 * time.Minute,
 		RedactionReloadInterval:      10 * time.Second,
+		ConfigRefreshInterval:        30 * time.Second,
 	}
 }
 
@@ -343,6 +344,7 @@ func TestLoad_InvalidValues(t *testing.T) {
 		{"TRAVERSAL_UNCOVERED_STREAM_MAX_LIFETIME", "fifteen", "redaction.uncoveredStreamMaxLifetime"},
 		{"TRAVERSAL_UNCOVERED_STREAM_MAX_LIFETIME", "-1m", "redaction.uncoveredStreamMaxLifetime"},
 		{"TRAVERSAL_PIPES_MAX", "4097", "pipes.maxPipes"},
+		{"TRAVERSAL_CONFIG_ENABLED", "on", "configUpdates.enabled"},
 	} {
 		t.Run(c.env+"="+c.value, func(t *testing.T) {
 			setEnv(t, map[string]string{c.env: c.value})
@@ -369,6 +371,9 @@ func TestLoad_InvalidValuesRunDefault(t *testing.T) {
 		{"MAX_DECODED_RESPONSE_BODY_SIZE_MB", "0", "maxDecodedResponseBodySizeMB"},
 		{"UPSTREAM_TLS_VERIFY", "yes", "upstreamTLS.verify"},
 		{"TRAVERSAL_DISABLE_TELEMETRY", "yes", "disableTelemetry"},
+		{"TRAVERSAL_CONFIG_REFRESH_INTERVAL", "often", "configUpdates.refreshInterval"},
+		{"TRAVERSAL_CONFIG_REFRESH_INTERVAL", "0s", "configUpdates.refreshInterval"},
+		{"TRAVERSAL_CONFIG_REFRESH_INTERVAL", "25h", "configUpdates.refreshInterval"},
 		{"REDACTION_RELOAD_INTERVAL", "typo", "redaction.reloadInterval"},
 	} {
 		t.Run(c.env+"="+c.value, func(t *testing.T) {

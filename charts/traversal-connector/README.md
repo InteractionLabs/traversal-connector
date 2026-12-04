@@ -40,6 +40,18 @@ release namespace containing the key `redaction-rules.toml`.
 See the [connector redaction documentation](../../README.md#redaction) for the
 TOML format and validation.
 
+## Remote config overrides
+
+Let Traversal override the connector's settings without a redeploy:
+
+```yaml
+configUpdates:
+  enabled: true
+  refreshInterval: "30s"
+```
+
+See [remote config overrides](../../README.md#remote-config-overrides).
+
 ## TLS failures after restarting a connector
 
 An existing tunnel can survive while new connections fail certificate
