@@ -522,54 +522,18 @@ upstreams would be affected before configuring anything.
 ### Remote config overrides
 
 With `TRAVERSAL_CONFIG_ENABLED=true` (`configUpdates.enabled: true` in Helm),
-Traversal can override the connector's settings, its redaction rules among
-them, without a redeploy. `false`, the default, turns it off: the connector
-then fetches nothing and runs only on its local settings.
+Traversal can override the connector's settings without a redeploy.
+When turned off, the connector fetches nothing and runs only on its local settings.
 
 | Variable | Default | Description |
 |---|---|---|
 | `TRAVERSAL_CONFIG_ENABLED` | `false` | Fetch Traversal's overrides at startup and apply them, then keep them current. |
-| `TRAVERSAL_CONFIG_REFRESH_INTERVAL` | `30s` | How often overrides are fetched while running, plus up to 10% random delay; positive and at most 24h. |
+| `TRAVERSAL_CONFIG_REFRESH_INTERVAL` | `30s` | How often overrides are fetched while running; positive and at most 24h. |
 
 The connector fetches `/v1/config-overrides/<connector-id>` from the controller's
 origin (its scheme, host and port), over the same mTLS, extra trust roots,
 `EGRESS_PROXY_URL` and `TRAVERSAL_CONTROLLER_CONNECT_TO` as its tunnels. It never
-follows a redirect. The connector ID must be a canonical lowercase UUID.
-
-An override names a setting by its key, which is its Helm value path where it
-has one, such as `pipes.maxLifetime`, and has the effect that setting its
-environment variable to the same value would. An override of `redaction.rules`
-holds a rules file, which replaces the local file's rules. Traversal may
-override only the settings marked `ota:"override"` in
-[`internal/config/settings/settings.go`](internal/config/settings/settings.go). The rest are
-locked, including the connector's identity, its connection and TLS to
-Traversal, upstream TLS verification, capability trust, the egress proxies,
-`TRAVERSAL_DISABLE_TELEMETRY` and `TRAVERSAL_CONFIG_ENABLED` itself. An
-override of a locked setting, or of one the connector does not have, is
-ignored with a warning.
-
-The overrides apply whole or not at all: if any of them is invalid, or the
-settings they make do not pass the connector's checks, none apply.
-
-**At startup** the connector fetches its overrides before anything else starts,
-telemetry included. It does not start if the fetch fails, if it cannot read the
-file, or if the overrides do not apply: running without them could undo a fix
-or drop redaction rules. A `404` with the gateway's
-`X-Traversal-Config-Overrides: none` header means there are no overrides, and
-the connector starts on its local settings; any other `404` is a failed fetch.
-
-**While running** it fetches again every interval. A new file applies to the
-settings read per pipe or request, such as `pipes.maxLifetime` or
-`redaction.rules`, from the next one; settings read once at startup, such as
-`pipes.tunnelCount`, change at the next restart. A file that fails to fetch,
-cannot be read, or does not apply is refused with a warning, and the connector
-keeps its running settings. Removing an override restores the local value.
-
-Metric `connector.config_refresh_total` counts fetches by `outcome`: `updated`,
-`unchanged`, `none` (no overrides file), `malformed` or `error`.
-`connector.config_staleness_seconds` is the time since a fetch last succeeded,
-and `connector.config_refused` is 1 while the newest settings are refused and
-the connector runs older ones.
+follows a redirect.
 
 ### Telemetry (OpenTelemetry)
 
