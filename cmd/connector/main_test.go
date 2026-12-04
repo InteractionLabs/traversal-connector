@@ -13,7 +13,7 @@ import (
 
 	"github.com/InteractionLabs/traversal-connector/connector-lib/capability/capabilitytest"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/signedconfig"
-	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 )
 
 // TestRedactionOffByDefault: with OTA off (TRAVERSAL_CONFIG_ENABLED unset)
@@ -28,8 +28,8 @@ func TestRedactionOffByDefault(t *testing.T) {
 	t.Cleanup(controller.Close)
 	for name, keys := range map[string]string{"no keys": "", "unparseable keys": "not a bundle"} {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv("TRAVERSAL_CONFIG_KEYS", keys)
-			cfg := &config.Config{
+			cfg := settings.Static{
+				ConfigSigningKeys:      keys,
 				TraversalControllerURL: controller.URL,
 				ConnectorID:            "6f1c0a52-8d3e-4b7a-9c21-5e4f3a2b1d00",
 				ConfigRefreshInterval:  time.Millisecond,
@@ -97,8 +97,8 @@ func TestRedactionRequiresSignatureWithKeys(t *testing.T) {
 			controller.Config.Protocols.SetUnencryptedHTTP2(true)
 			controller.Start()
 			t.Cleanup(controller.Close)
-			t.Setenv("TRAVERSAL_CONFIG_KEYS", c.keys)
-			cfg := &config.Config{
+			cfg := settings.Static{
+				ConfigSigningKeys:      c.keys,
 				TraversalControllerURL: controller.URL,
 				ConnectorID:            self,
 				ConfigEnabled:          true,
@@ -182,8 +182,8 @@ func TestRedactionSourceFallback(t *testing.T) {
 			file: true, keys: "not a bundle"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("TRAVERSAL_CONFIG_KEYS", c.keys)
-			cfg := &config.Config{
+			cfg := settings.Static{
+				ConfigSigningKeys:       c.keys,
 				ConnectorID:             self,
 				ConfigEnabled:           c.ota,
 				ConfigRefreshInterval:   time.Hour,
@@ -201,7 +201,7 @@ func TestRedactionSourceFallback(t *testing.T) {
 				if err := os.WriteFile(path, []byte(fileRules), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				cfg.RedactionRulesFile = &path
+				cfg.RedactionRulesFile = path
 			}
 			redactor, err := startRedaction(t.Context(), cfg)
 			if (err == nil) != c.starts {

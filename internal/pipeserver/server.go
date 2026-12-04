@@ -22,6 +22,7 @@ import (
 	"github.com/InteractionLabs/traversal-connector/connector-lib/halfconn"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/httpserve"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 	"github.com/InteractionLabs/traversal-connector/internal/upstream"
 )
 
@@ -58,16 +59,6 @@ func (s *Server) h2() *http.HTTP2Config {
 	}
 }
 
-// PipeLimits bounds the HTTP/2 inside one pipe. It nests in the tunnel
-// stream's flow control (streamWindow), so a window past that only buffers
-// more.
-type PipeLimits struct {
-	MaxStreams                     int
-	StreamWindow, ConnectionWindow int
-	// IdleTimeout closes a pipe that has carried no request for that long.
-	IdleTimeout time.Duration
-}
-
 // Server serves pipes on tunnels.
 type Server struct {
 	ConnectorID string
@@ -78,12 +69,13 @@ type Server struct {
 	// Ready answers requests to rawpipe.ProbeAuthority.
 	Ready http.Handler
 	// MaxPipes caps the pipes open at once; zero is no cap.
-	MaxPipes   int
-	PipeLimits PipeLimits
+	MaxPipes int
 	// Tunnels is how many tunnels share MaxPipes; 0 means 1.
-	Tunnels     int
-	MaxLifetime time.Duration
-	metrics     *metrics
+	Tunnels int
+	// Runtime is the current live settings. Each pipe reads them once, as
+	// it starts, for its lifetime, idle timeout and HTTP/2 limits.
+	Runtime func() *settings.Runtime
+	metrics *metrics
 
 	pipes drain.Tracker
 }
@@ -185,12 +177,14 @@ func (s *Server) open(r *http.Request) (*url.URL, *capability.Claims, error) {
 }
 
 // servePipe runs the pipe's TLS and serves the protocol it negotiated until
-// the Integration Proxy closes it, it idles out, or it reaches MaxLifetime.
+// the Integration Proxy closes it, it idles out, or it reaches its maximum
+// lifetime.
 func (s *Server) servePipe(ctx context.Context, conn net.Conn, target *url.URL,
 ) (string, halfconn.Outcome) {
-	if s.MaxLifetime > 0 {
+	rt := s.Runtime()
+	if rt.PipeMaxLifetime > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, s.MaxLifetime)
+		ctx, cancel = context.WithTimeout(ctx, rt.PipeMaxLifetime)
 		defer cancel()
 	}
 	tc := tls.Server(conn, rawpipe.PipeServerTLS(s.Certificate))
@@ -212,12 +206,12 @@ func (s *Server) servePipe(ctx context.Context, conn net.Conn, target *url.URL,
 		}),
 		Protocols: protocols,
 		HTTP2: &http.HTTP2Config{
-			MaxConcurrentStreams:          min(s.PipeLimits.MaxStreams, 1<<20),
-			MaxReceiveBufferPerStream:     min(s.PipeLimits.StreamWindow, 1<<30),
-			MaxReceiveBufferPerConnection: min(s.PipeLimits.ConnectionWindow, 1<<30),
+			MaxConcurrentStreams:          min(rt.PipeMaxStreams, 1<<20),
+			MaxReceiveBufferPerStream:     min(rt.PipeStreamWindowKB<<10, 1<<30),
+			MaxReceiveBufferPerConnection: min(rt.PipeConnectionWindowKB<<10, 1<<30),
 		},
 		ReadHeaderTimeout: handshakeTimeout,
-		IdleTimeout:       s.PipeLimits.IdleTimeout,
+		IdleTimeout:       rt.PipeIdleTimeout,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}, tc)
 	proto := tc.ConnectionState().NegotiatedProtocol

@@ -1,0 +1,260 @@
+package settings
+
+import (
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/google/uuid"
+)
+
+// maxTCPPort is the highest port an endpoint URL can name.
+const maxTCPPort = 65535
+
+// Check refuses settings that cannot work, alone or together. It runs after
+// Derive, on every set of settings the connector builds, whatever their
+// source.
+func Check(s Static) error {
+	if s.EgressProxyURL != "" && (s.TraversalControllerConnectTo != "" || s.OTLPConnectTo != "") {
+		return errors.New(
+			"EGRESS_PROXY_URL cannot be combined with " +
+				"TRAVERSAL_CONTROLLER_CONNECT_TO or OTEL_EXPORTER_OTLP_CONNECT_TO",
+		)
+	}
+	if err := ValidateConnectTo(
+		"TRAVERSAL_CONTROLLER_CONNECT_TO", s.TraversalControllerConnectTo,
+	); err != nil {
+		return err
+	}
+	if err := ValidateConnectTo("OTEL_EXPORTER_OTLP_CONNECT_TO", s.OTLPConnectTo); err != nil {
+		return err
+	}
+	if os.Getenv("TRAVERSAL_CONFIG_ENDPOINT") != "" {
+		return errors.New(
+			"TRAVERSAL_CONFIG_ENDPOINT is no longer supported; OTA uses the controller origin",
+		)
+	}
+	if err := validateRemoteConfig(s); err != nil {
+		return err
+	}
+	if err := validateControllerConnection(s); err != nil {
+		return err
+	}
+	return checkTelemetry(s)
+}
+
+// checkTelemetry requires telemetry export outside development: Traversal
+// cannot support a connector it cannot observe, and a partly configured
+// exporter is worse than none because it still looks healthy from the
+// outside. Failing at startup surfaces that at deploy time rather than at the
+// first incident.
+//
+// Opting out is the exception: Derive has dropped the endpoints of a
+// deployment that opted out.
+func checkTelemetry(cfg Static) error {
+	if cfg.DisableTelemetry {
+		return nil
+	}
+
+	// Local development runs without a collector to export to, the same
+	// exemption http:// controller URLs get.
+	if cfg.EnvLevel.IsDev() {
+		return nil
+	}
+
+	for _, endpoint := range []otlpEndpoint{
+		{"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", cfg.OTLPMetricsEndpoint},
+		{"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", cfg.OTLPTracesEndpoint},
+		{"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", cfg.OTLPLogsEndpoint},
+	} {
+		if err := endpoint.validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateConnectTo validates a routing-only host:port without ever echoing
+// its value. This keeps malformed credential-bearing input out of startup logs.
+func ValidateConnectTo(envVar, address string) error {
+	if address == "" {
+		return nil
+	}
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return fmt.Errorf("invalid %s: expected host:port", envVar)
+	}
+	if host == "" || strings.TrimSpace(host) != host || port == "" ||
+		strings.TrimSpace(port) != port {
+		return fmt.Errorf(
+			"invalid %s: host and port must be non-empty and contain no surrounding whitespace",
+			envVar,
+		)
+	}
+	if strings.ContainsAny(host, "/?#@") || strings.Contains(host, "://") {
+		return fmt.Errorf(
+			"invalid %s: expected host:port without scheme, path, query, fragment, or credentials",
+			envVar,
+		)
+	}
+	portNumber, err := strconv.Atoi(port)
+	if err != nil || portNumber < 1 || portNumber > maxTCPPort {
+		return fmt.Errorf("invalid %s: port must be a number from 1 to %d", envVar, maxTCPPort)
+	}
+	return nil
+}
+
+// otlpEndpoint pairs a configured OTLP endpoint with the variable that set it,
+// so a rejection can name what the operator has to fix.
+type otlpEndpoint struct {
+	envVar string
+	value  string
+}
+
+// validate rejects an endpoint that is unset, malformed, or would export in
+// cleartext.
+//
+// A bare host:port is rejected along with http://: the exporters read the scheme
+// to decide whether to negotiate TLS at all, so a scheme-less endpoint silently
+// ships telemetry in cleartext.
+//
+// Loopback is the one exception, and it is a colocated telemetry forwarder: that
+// hop never leaves the pod's network namespace, and the forwarder holds the mTLS
+// identity for the egress that does leave it.
+func (e otlpEndpoint) validate() error {
+	if e.value == "" {
+		return fmt.Errorf(
+			"%s is required: set all three OTLP endpoints, or set "+
+				"TRAVERSAL_DISABLE_TELEMETRY=true to run without telemetry "+
+				"(Traversal cannot then support this deployment)",
+			e.envVar,
+		)
+	}
+
+	u, err := url.Parse(e.value)
+	if err != nil {
+		return fmt.Errorf("invalid %s: %w", e.envVar, err)
+	}
+	// Hostname(), not Host: "https://:4317" parses with a non-empty Host of
+	// ":4317" and no hostname at all. An exporter resolves that to localhost and
+	// drops every batch. This check closes that silent gap.
+	if u.Hostname() == "" {
+		return fmt.Errorf(
+			"%s must be an https:// URL including a host (got %q)",
+			e.envVar, u.Redacted(),
+		)
+	}
+	// url.Parse rejects a non-numeric port but not an out-of-range one, and a
+	// port nothing can listen on fails at export rather than at startup.
+	if port := u.Port(); port != "" {
+		if n, convErr := strconv.Atoi(port); convErr != nil || n < 1 || n > maxTCPPort {
+			return fmt.Errorf(
+				"%s has an out-of-range port %q", e.envVar, port,
+			)
+		}
+	}
+	if u.Scheme == "https" {
+		return nil
+	}
+	if u.Scheme == "http" && isLoopbackHost(u.Hostname()) {
+		return nil
+	}
+	// Redacted() keeps a credential embedded in the endpoint out of the startup
+	// error, which is logged and may be shipped off-host.
+	return fmt.Errorf(
+		"%s must be an https:// URL (got %q); http:// is accepted only on "+
+			"loopback, where a colocated telemetry forwarder receives it",
+		e.envVar, u.Redacted(),
+	)
+}
+
+// isLoopbackHost reports whether host addresses the local pod. Host names are
+// case-insensitive and may carry the root dot, and both spellings reach the
+// same forwarder.
+//
+// Shorthand IPv4 ("127.1") is deliberately not accepted even though a resolver
+// expands it: recognizing it means resolving, and startup validation that
+// depends on resolution answers a different question than the one asked.
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// validateControllerConnection enforces the controller-URL / TLS rules so
+// misconfigurations fail at startup rather than after the connector has
+// entered the reconnect-with-backoff loop. The rules:
+//
+//   - https:// requires a client certificate and key, from TLS_DIR or
+//     TLS_CERT_BASE64 and TLS_KEY_BASE64 (mTLS is mandatory for production
+//     deployments).
+//   - http:// is rejected when ENV_LEVEL=production.
+//   - Other schemes are rejected.
+//
+// When mTLS material is configured but the URL is http://, the certs would
+// silently be ignored; that case is allowed but logs a WARN so the operator
+// notices.
+func validateControllerConnection(cfg Static) error {
+	u, err := url.Parse(cfg.TraversalControllerURL)
+	if err != nil {
+		return fmt.Errorf("invalid TRAVERSAL_CONTROLLER_URL: %w", err)
+	}
+
+	switch u.Scheme {
+	case "https":
+		if cfg.TLSCert == nil || cfg.TLSKey == nil {
+			return errors.New(
+				"TLS_DIR (with tls.crt and tls.key) is required when " +
+					"TRAVERSAL_CONTROLLER_URL uses https:// (mTLS is required); " +
+					"the legacy TLS_CERT_BASE64 and TLS_KEY_BASE64 are still accepted",
+			)
+		}
+		if _, err := tls.X509KeyPair(
+			[]byte(*cfg.TLSCert), []byte(*cfg.TLSKey),
+		); err != nil {
+			return fmt.Errorf("failed to parse client TLS certificate: %w", err)
+		}
+	case "http":
+		if !cfg.EnvLevel.IsDev() {
+			return errors.New(
+				"http:// TRAVERSAL_CONTROLLER_URL is not allowed when " +
+					"ENV_LEVEL=production; use https:// with TLS_DIR",
+			)
+		}
+		if cfg.TLSCert != nil || cfg.TLSKey != nil {
+			slog.Warn(
+				"TLS client cert is configured but " +
+					"TRAVERSAL_CONTROLLER_URL uses http://; " +
+					"cert will be ignored",
+			)
+		}
+	default:
+		return fmt.Errorf(
+			"TRAVERSAL_CONTROLLER_URL has unsupported scheme %q; "+
+				"expected http:// or https://",
+			u.Scheme,
+		)
+	}
+	return nil
+}
+
+// validateRemoteConfig requires what the remote config fetch addresses its
+// config by.
+func validateRemoteConfig(cfg Static) error {
+	if !cfg.ConfigEnabled {
+		return nil
+	}
+	id, err := uuid.Parse(cfg.ConnectorID)
+	if err != nil || id.String() != cfg.ConnectorID {
+		return errors.New("OTA config requires a canonical lowercase connector UUID")
+	}
+	return nil
+}

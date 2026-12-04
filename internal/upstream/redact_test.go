@@ -18,7 +18,8 @@ import (
 
 	"github.com/InteractionLabs/traversal-connector/connector-lib/halfconn"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe"
-	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/configtest"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 	"github.com/InteractionLabs/traversal-connector/internal/redact"
 	"github.com/InteractionLabs/traversal-connector/internal/telemetry"
 )
@@ -38,8 +39,11 @@ func TestRefusalReasons(t *testing.T) {
 		t.Fatal(err)
 	}
 	client, err := New(
-		&config.Config{RequestTimeout: 50 * time.Millisecond, MaxResponseBodySizeMB: 1,
-			MaxDecodedResponseBodySizeMB: 1},
+		configtest.New(func(s *settings.Static, r *settings.Runtime) {
+			s.RequestTimeout = 50 * time.Millisecond
+			r.MaxResponseBodySizeMB = 1
+			r.MaxDecodedResponseBodySizeMB = 1
+		}),
 		r,
 		nil,
 	)
@@ -100,25 +104,6 @@ func refusals(t *testing.T, reader *sdkmetric.ManualReader, reason string) int64
 	return n
 }
 
-// TestBufferedLimitsAreFinite: a client configured with no body limits still
-// bounds the responses it buffers to redact; a request body, which streams,
-// stays unlimited.
-func TestBufferedLimitsAreFinite(t *testing.T) {
-	client, err := New(&config.Config{}, redact.NewRedactor(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if client.maxRequest != 0 {
-		t.Errorf("request limit %d, want none", client.maxRequest)
-	}
-	if want := int64(config.DefaultBodySizeMB) << 20; client.maxBody != want {
-		t.Errorf("buffered response limit %d, want %d", client.maxBody, want)
-	}
-	if want := int64(config.DefaultDecodedBodySizeMB) << 20; client.maxDecoded != want {
-		t.Errorf("decoded response limit %d, want %d", client.maxDecoded, want)
-	}
-}
-
 // TestRedactionConcurrency: with TRAVERSAL_REDACTION_MAX_CONCURRENT at 1, a
 // covered response holds the connector's one slot until its redacted body is
 // closed. A second one waits for it and is served once it comes free; one
@@ -136,7 +121,10 @@ func TestRedactionConcurrency(t *testing.T) {
 		t.Fatal(err)
 	}
 	const timeout = 200 * time.Millisecond
-	client, err := New(&config.Config{RequestTimeout: timeout, MaxConcurrentRedactions: 1},
+	client, err := New(configtest.New(func(s *settings.Static, r *settings.Runtime) {
+		s.RequestTimeout = timeout
+		s.MaxConcurrentRedactions = 1
+	}),
 		r, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -196,38 +184,6 @@ func TestRedactionConcurrency(t *testing.T) {
 	}
 }
 
-// TestNoRequestTimeoutIsTheDefault: REQUEST_TIMEOUT of 0 or less is the 60s
-// default, not a timeout that refuses every covered response at once.
-func TestNoRequestTimeoutIsTheDefault(t *testing.T) {
-	r := redact.NewRedactor()
-	if err := r.Update(&redact.RulesFile{Version: "v1", Rules: []redact.Rule{
-		{Name: "email", Type: "regex", Pattern: `[a-z]+@[a-z.]+`, Replacement: "[REDACTED]"},
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	for _, timeout := range []time.Duration{0, -time.Second} {
-		client, err := New(&config.Config{RequestTimeout: timeout}, r, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if client.bufferFor != config.DefaultRequestTimeout ||
-			client.auto.ResponseHeaderTimeout != config.DefaultRequestTimeout {
-			t.Errorf("%v: buffered for %v, headers within %v, want %v", timeout,
-				client.bufferFor, client.auto.ResponseHeaderTimeout, config.DefaultRequestTimeout)
-		}
-		resp := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/plain"}},
-			Body: io.NopCloser(strings.NewReader("contact user@example.com"))}
-		if err := client.respond(context.Background(), resp, time.Now(), "h:443", "h", true); err != nil {
-			t.Fatalf("%v: a covered response was refused: %v", timeout, err)
-		}
-		body, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		if string(body) != "contact [REDACTED]" {
-			t.Errorf("%v: served %q", timeout, body)
-		}
-	}
-}
-
 // TestResponseHeaderTimeout: a destination that sends no headers within
 // REQUEST_TIMEOUT is answered upstream_failed, not waited on for as long as
 // the caller stays, whether or not rules cover it.
@@ -246,7 +202,9 @@ func TestResponseHeaderTimeout(t *testing.T) {
 		return c.(*net.TCPConn), srv.Listener.Addr().String(), nil //nolint:forcetypeassert // tcp
 	}
 	const timeout = 100 * time.Millisecond
-	client, err := New(&config.Config{RequestTimeout: timeout}, redact.NewRedactor(), dial)
+	client, err := New(configtest.New(func(s *settings.Static, r *settings.Runtime) {
+		s.RequestTimeout = timeout
+	}), redact.NewRedactor(), dial)
 	if err != nil {
 		t.Fatal(err)
 	}
