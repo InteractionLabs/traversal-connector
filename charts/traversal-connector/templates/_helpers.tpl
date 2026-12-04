@@ -97,6 +97,30 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- default .Chart.AppVersion .Values.image.tag -}}
 {{- end -}}
 
+{{- define "traversal-connector.imageReference" -}}
+{{- $repository := .Values.image.repository -}}
+{{- $tag := include "traversal-connector.imageTag" . -}}
+{{- $digest := .Values.image.digest -}}
+{{- if and (ne $digest nil) (not (and (kindIs "string" $digest) (regexMatch `^(sha256:[0-9a-f]{64})?$` $digest))) -}}
+{{- fail "image.digest must be empty or a SHA-256 digest (sha256: followed by 64 lowercase hexadecimal characters)." -}}
+{{- end -}}
+{{- if $digest -}}
+{{- $hostLabel := `[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?` -}}
+{{- $registry := printf `(?:%s(?:\.%s)*|\[[0-9A-Fa-f:]+\])(?::[0-9]+)?` $hostLabel $hostLabel -}}
+{{- $component := `[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*` -}}
+{{- $repositoryPattern := printf `^(?:%s/)?%s(?:/%s)*$` $registry $component $component -}}
+{{- if not (and (kindIs "string" $repository) (regexMatch $repositoryPattern $repository)) -}}
+{{- fail "image.repository must be an image repository name without a scheme, tag, or digest when image.digest is set (a registry port is allowed)." -}}
+{{- end -}}
+{{- if not (regexMatch `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$` $tag) -}}
+{{- fail "image.tag (or the chart appVersion when image.tag is empty) must be a plain image tag when image.digest is set." -}}
+{{- end -}}
+{{- printf "%s:%s@%s" $repository $tag $digest -}}
+{{- else -}}
+{{- printf "%s:%s" (toString $repository) $tag -}}
+{{- end -}}
+{{- end -}}
+
 {{- /* Where the controllerTLS Secret (tls.crt, tls.key, optional ca.crt) is
        mounted, in both the connector and the telemetry sidecar. */}}
 {{- define "traversal-connector.controllerTLSDir" -}}
