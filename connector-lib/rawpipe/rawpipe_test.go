@@ -53,6 +53,12 @@ func TestPreface(t *testing.T) {
 		{rawpipe.Hello{ConnectorID: conn, Roots: []string{root, "0123456789abcdef"},
 			Kids: []string{"k1", "k2"}}, rawpipe.Preface + " " + conn +
 			" roots=" + root + ",0123456789abcdef kids=k1,k2\n"},
+		{rawpipe.Hello{ConnectorID: conn, Kids: []string{"k1"}, Version: "v0.12.0",
+			Commit: "1af101dc3ddf6fa2a731724930a599bca7848762",
+			Pod:    "traversal-connector-7d9f8c6b5-x2k4q",
+			Boot:   "2f7c3a52-5b8e-4d49-9f1e-8d1c2b0a6e11"}, rawpipe.Preface + " " + conn +
+			" kids=k1 version=v0.12.0 commit=1af101dc3ddf6fa2a731724930a599bca7848762" +
+			" pod=traversal-connector-7d9f8c6b5-x2k4q boot=2f7c3a52-5b8e-4d49-9f1e-8d1c2b0a6e11\n"},
 	} {
 		var b strings.Builder
 		if err := rawpipe.WritePreface(&b, c.hello); err != nil || b.String() != c.want {
@@ -92,6 +98,39 @@ func TestPreface(t *testing.T) {
 	} {
 		if _, ok := rawpipe.ParsePreface(line); ok {
 			t.Errorf("ParsePreface(%q) accepted", line)
+		}
+	}
+}
+
+// TestPrefaceOmits: a single-value field that is not a preface value, or
+// would push the line over the cap, is left out and named by Omitted, and
+// the line is still written; an empty one is simply absent.
+func TestPrefaceOmits(t *testing.T) {
+	const conn = "6f1c0a52-8d3e-4b7a-9c21-5e4f3a2b1d00"
+	const boot = "2f7c3a52-5b8e-4d49-9f1e-8d1c2b0a6e11"
+	// A kid that leaves room for boot but not for the longer pod.
+	kid := strings.Repeat("k", 400)
+	for _, c := range []struct {
+		name    string
+		hello   rawpipe.Hello
+		want    string
+		omitted []string
+	}{
+		{"invalid", rawpipe.Hello{ConnectorID: conn, Version: "v 1", Commit: "",
+			Pod: "a,b", Boot: boot}, " boot=" + boot, []string{"version", "pod"}},
+		{"over the cap", rawpipe.Hello{ConnectorID: conn, Kids: []string{kid},
+			Pod: strings.Repeat("p", 100), Boot: boot}, " kids=" + kid + " boot=" + boot,
+			[]string{"pod"}},
+	} {
+		var b strings.Builder
+		if err := rawpipe.WritePreface(&b, c.hello); err != nil {
+			t.Fatalf("%s: WritePreface: %v", c.name, err)
+		}
+		if want := rawpipe.Preface + " " + conn + c.want + "\n"; b.String() != want {
+			t.Errorf("%s: WritePreface = %q, want %q", c.name, b.String(), want)
+		}
+		if got := c.hello.Omitted(); !reflect.DeepEqual(got, c.omitted) {
+			t.Errorf("%s: Omitted = %q, want %q", c.name, got, c.omitted)
 		}
 	}
 }
@@ -188,10 +227,13 @@ func TestIsNoTunnel(t *testing.T) {
 }
 
 // TestWireNames pins names other repositories send or match on: the edge
-// gateway's Envoy config, and the Integration Proxy's probes.
+// gateway's Envoy config, the edge controller's requests, and the
+// Integration Proxy's probes.
 func TestWireNames(t *testing.T) {
 	for got, want := range map[string]string{
 		rawpipe.HeaderPeerURISAN:             "X-Traversal-Peer-Uri-San",
+		rawpipe.DescribeMethod:               "TRAVERSAL-DESCRIBE",
+		rawpipe.RestartMethod:                "TRAVERSAL-RESTART",
 		rawpipe.ProbeAuthority:               "traversal-connector.internal:443",
 		string(rawpipe.RedactionUnsupported): "redaction_unsupported",
 	} {
