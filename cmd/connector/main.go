@@ -28,11 +28,13 @@ const (
 )
 
 func main() {
-	ctx, cancel := signal.NotifyContext(
+	signals, stop := signal.NotifyContext(
 		context.Background(),
 		os.Interrupt, syscall.SIGTERM, syscall.SIGHUP,
 	)
-	defer cancel()
+	defer stop()
+	ctx, restart := context.WithCancel(signals)
+	defer restart()
 
 	// Load keeps the live settings current until ctx is done.
 	cfg, loadErr := config.Load(ctx)
@@ -80,7 +82,7 @@ func main() {
 	tunnels, err = pipeserver.New(cfg,
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			router.Readiness(tunnels).ServeHTTP(w, r)
-		}))
+		}), restart)
 	if err != nil {
 		slog.ErrorContext(ctx, "tunnels cannot start", "error", err)
 		os.Exit(1)

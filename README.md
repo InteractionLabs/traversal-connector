@@ -220,6 +220,10 @@ privilege escalation, no Linux capabilities, and runtime-default seccomp.
 See the [chart security settings](charts/traversal-connector/README.md) for
 container and pod overrides and writable-volume behavior.
 
+Traversal may remotely restart a connector pod after remotely updating a
+configuration.  The connector thus relies on its container's restart policy
+(`Always` for the chart's Deployment) to start it again.
+
 Historical chart availability is intentionally incomplete: release assets are
 backfilled only where an authentic version-specific chart exists. Historical
 Docker Hub OCI coverage may differ from GitHub Release asset coverage; future
