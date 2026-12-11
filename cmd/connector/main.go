@@ -19,6 +19,7 @@ import (
 	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 	"github.com/InteractionLabs/traversal-connector/internal/pipeserver"
 	"github.com/InteractionLabs/traversal-connector/internal/router"
+	"github.com/InteractionLabs/traversal-connector/internal/version"
 )
 
 const (
@@ -87,6 +88,8 @@ func main() {
 	done := tunnels.Start(ctx)
 
 	slog.InfoContext(ctx, "traversal connector service starting",
+		"version", version.Version,
+		"commit", version.Commit,
 		"controller_logical_url", cfg.Static.TraversalControllerURL,
 		"controller_logical_authority", logicalAuthority(cfg.Static.TraversalControllerURL),
 		"controller_effective_address", effectiveAddress(

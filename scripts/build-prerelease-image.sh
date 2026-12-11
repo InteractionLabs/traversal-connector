@@ -105,6 +105,7 @@ command -v git >/dev/null 2>&1 || die "git is required"
 [[ -z $(git status --porcelain) ]] || die "working tree is dirty; commit or stash changes first"
 
 short_sha=$(git rev-parse --short HEAD)
+commit=$(git rev-parse HEAD)
 repository=${repository:-traversal-connector}
 tag=${tag:-prerelease-${short_sha}}
 
@@ -122,6 +123,8 @@ if [[ "$mode" == local ]]; then
   docker buildx build \
     --target production \
     --load \
+    --build-arg "VERSION=$tag" \
+    --build-arg "COMMIT=$commit" \
     --tag "$image_ref" \
     .
   printf 'Loaded local prerelease image: %s\n' "$image_ref"
@@ -207,6 +210,8 @@ docker buildx build \
   --sbom=true \
   --provenance=mode=max \
   --push \
+  --build-arg "VERSION=$tag" \
+  --build-arg "COMMIT=$commit" \
   --tag "$image_ref" \
   --metadata-file "$metadata" \
   .
