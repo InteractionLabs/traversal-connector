@@ -64,9 +64,8 @@ TOML formats, validation, and switching sources.
 A node autoscaler consolidates or replaces nodes, and a node drain
 evicts pods: voluntary disruptions that can take several replicas at once. A
 stopping connector refuses new pipes, then lets open ones finish for
-`pipes.drainGrace` (default `30s`) before it ends them. The drain is
-request-aware: an idle connector exits at once, so a longer grace only matters
-while requests are in flight.
+a drain period before it ends them. The drain is request-aware: an idle
+connector exits at once, so the time only matters while requests are in flight.
 
 - `podDisruptionBudget` allows up to a quarter of the replicas to be
   voluntarily evicted at once by default (`maxUnavailable: "25%"`), so the
@@ -80,20 +79,17 @@ while requests are in flight.
   a drain can always evict unready pods and replace a stuck node while the budget
   still protects ready ones; `IfHealthyBudget` restores the Kubernetes default,
   `""` omits the field, and clusters older than 1.27 never get it.
-- `pipes.drainGrace` (`TRAVERSAL_PIPES_DRAIN_GRACE`) is how long open pipes get.
-  Size it to the longest request you expect. It takes whole seconds or minutes,
-  such as `45s` or `2m`.
-- `terminationGracePeriodSeconds` is derived: the drain plus 15 seconds, for the
-  HTTP shutdown, telemetry flush, and margin that follow it. The default is
-  `45`, and `pipes.drainGrace: 2m` gives `135`, so the two cannot conflict. Set
-  it explicitly only to give more room; the chart fails to render if the value
-  is below the drain plus 15 seconds.
+- `terminationGracePeriodSeconds` (default `45`) is the single setting for how
+  long a stopping connector may take. The chart gives it to the pod and to the
+  connector, which drains for this value minus 15 seconds (the rest covers probe
+  shutdown, telemetry flush, and margin), so the default is a 30 second drain.
+  Size it to the longest request you expect. It must be a whole number of
+  seconds, 16 to 86400; the chart fails to render otherwise.
 - `topologySpreadConstraints` is passed to the pod as given. Spreading replicas
   across nodes limits how many of them one node removal takes at once.
 
 ```yaml
-pipes:
-  drainGrace: 2m
+terminationGracePeriodSeconds: 135 # a 2 minute drain
 topologySpreadConstraints:
   - maxSkew: 1
     topologyKey: kubernetes.io/hostname

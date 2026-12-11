@@ -78,12 +78,6 @@ pipes:
   maxPipes: ""             # TRAVERSAL_PIPES_MAX (default 200)
   maxLifetime: ""          # TRAVERSAL_PIPES_MAX_LIFETIME (default 4h)
   idleTimeout: ""          # TRAVERSAL_PIPES_IDLE_TIMEOUT (default 15m)
-  # How long a stopping connector lets open pipes finish before it ends them.
-  # Whole seconds or minutes (45s, 2m). Size it to the longest request you
-  # expect. The pod's terminationGracePeriodSeconds follows it (drain plus
-  # 15 s). The drain is request-aware: an idle connector exits at once, so a
-  # longer grace only matters while requests are in flight.
-  drainGrace: ""           # TRAVERSAL_PIPES_DRAIN_GRACE (default 30s)
   # HTTP/2 inside one pipe: concurrent requests, and the flow-control windows
   # per request and per pipe (KiB). They nest inside the tunnel's own.
   pipeMaxStreams: ""       # TRAVERSAL_PIPES_MAX_STREAMS (default 100)
@@ -270,13 +264,13 @@ probes:
     periodSeconds: 10
 
 # ─── Pod / scheduling ────────────────────────────────────────────────────────
-# A stopping connector takes at most pipes.drainGrace (default 30 s) for open
-# pipes to finish, plus up to 5 s of HTTP shutdown, 5 s for telemetry to flush,
-# and 5 s of margin. Left empty, the chart sets this to the drain plus 15 s, so
-# the two cannot conflict (45 s by default). An explicit value only gives more
-# room, and must still be at least the drain plus 15 s, or the pod is killed
-# mid-drain; the chart refuses to render otherwise.
-terminationGracePeriodSeconds: ""
+# The single setting for how long a stopping connector may take. The chart gives
+# it to the pod and to the connector, which drains for this value minus 15 s: up
+# to 5 s of probe shutdown, 5 s of telemetry flush, and 5 s of margin. The drain
+# is request-aware, so an idle connector exits at once and only requests in
+# flight use the time. The default 45 gives a 30 s drain; raise it for longer
+# requests. A whole number of seconds, 16 to 86400.
+terminationGracePeriodSeconds: 45
 
 # Limits voluntary evictions (node drains, autoscaler consolidation) so the
 # remaining replicas keep serving while others drain. The default "25%" lets up

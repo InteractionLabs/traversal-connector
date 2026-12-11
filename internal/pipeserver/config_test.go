@@ -60,6 +60,16 @@ var keysPEM = string(capabilitytest.KeysPEM(map[string]*ecdsa.PublicKey{
 	"k1": &capabilitytest.Key("config").PublicKey,
 }))
 
+// wantDrain checks the drain grace New resolved.
+func wantDrain(want time.Duration) func(*Tunnels) string {
+	return func(tunnels *Tunnels) string {
+		if tunnels.DrainGrace != want {
+			return "drain grace " + tunnels.DrainGrace.String() + ", want " + want.String()
+		}
+		return ""
+	}
+}
+
 func TestNew(t *testing.T) {
 	orgScoped := "spiffe://traversal.com/tenant/" + org + "/acme"
 	for _, c := range []struct {
@@ -133,6 +143,30 @@ func TestNew(t *testing.T) {
 			env:     map[string]string{"TRAVERSAL_CAPABILITY_ROOTS": "roots"},
 			mutate:  func(c *config.Config) { c.TraversalControllerURL = "https://10.0.0.1" },
 			wantErr: "canonical controller host name"},
+		{name: "pod grace 45 drains 30s", spiffeID: orgScoped,
+			env:   map[string]string{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS": "45"},
+			check: wantDrain(30 * time.Second)},
+		{name: "pod grace 135 drains 120s", spiffeID: orgScoped,
+			env:   map[string]string{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS": "135"},
+			check: wantDrain(120 * time.Second)},
+		{name: "pod grace 16 drains 1s", spiffeID: orgScoped,
+			env:   map[string]string{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS": "16"},
+			check: wantDrain(time.Second)},
+		{name: "pod grace 15 is too short", spiffeID: orgScoped,
+			env:     map[string]string{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS": "15"},
+			wantErr: "TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS: must be at least 16"},
+		{name: "pod grace not a number", spiffeID: orgScoped,
+			env:     map[string]string{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS": "abc"},
+			wantErr: `TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS: must be 1 to 86400, got "abc"`},
+		{name: "explicit drain under the pod grace", spiffeID: orgScoped,
+			env:   map[string]string{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS": "45", "TRAVERSAL_PIPES_DRAIN_GRACE": "10s"},
+			check: wantDrain(10 * time.Second)},
+		{name: "explicit drain over the pod grace is capped", spiffeID: orgScoped,
+			env:   map[string]string{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS": "45", "TRAVERSAL_PIPES_DRAIN_GRACE": "60s"},
+			check: wantDrain(30 * time.Second)},
+		{name: "unset drains the default", spiffeID: orgScoped,
+			env:   map[string]string{},
+			check: wantDrain(30 * time.Second)},
 		{name: "zero drain grace", spiffeID: orgScoped,
 			env:     map[string]string{"TRAVERSAL_PIPES_DRAIN_GRACE": "0s"},
 			wantErr: "TRAVERSAL_PIPES_DRAIN_GRACE: must be positive"},

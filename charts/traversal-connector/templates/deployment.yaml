@@ -24,31 +24,21 @@
 {{- $otlp := dict -}}
 {{- include "traversal-connector.validateConnectTo" (dict "name" "controllerConnectTo" "address" .Values.controllerConnectTo) -}}
 {{- include "traversal-connector.validateCapabilityTrust" . -}}
-{{- /* A drain longer than the pod's grace is cut off by SIGKILL mid-drain. The
-       connector's stop is the drain, up to 5 s of HTTP shutdown and 5 s for
-       telemetry to flush, plus 5 s of margin, so the grace is 15 s beyond the
-       drain. Unset, terminationGracePeriodSeconds is derived that way; an
-       explicit value may only give more room. The drain is not passed to the
-       connector when pipes.drainGrace is unset, so the connector's own default
-       applies: "30s" below must match defaultDrainGrace in the connector. */}}
-{{- $drainGrace := (.Values.pipes | default dict).drainGrace | default "" | toString -}}
-{{- if and $drainGrace (not (regexMatch `^[1-9][0-9]*[sm]$` $drainGrace)) -}}
-{{- fail (printf "pipes.drainGrace must be a whole number of seconds or minutes, such as 45s or 2m (got %q)." $drainGrace) -}}
+{{- /* terminationGracePeriodSeconds is the single setting for how long a
+       stopping connector may take. The connector drains for this minus 15 s (up
+       to 5 s of HTTP shutdown, 5 s for telemetry to flush, and 5 s of margin),
+       so it is never killed mid-drain. It is computed once, for both the pod
+       spec and the env var, so they cannot diverge. */}}
+{{- $graceText := toString .Values.terminationGracePeriodSeconds -}}
+{{- if not (regexMatch `^[0-9]+$` $graceText) -}}
+{{- fail (printf "terminationGracePeriodSeconds must be a whole number of seconds, 16 to 86400 (got %q)." $graceText) -}}
 {{- end -}}
-{{- $effectiveDrainGrace := $drainGrace | default "30s" -}}
-{{- $drainSeconds := regexFind `^[0-9]+` $effectiveDrainGrace | atoi -}}
-{{- if hasSuffix "m" $effectiveDrainGrace -}}
-{{- $drainSeconds = mul $drainSeconds 60 -}}
+{{- $grace := int $graceText -}}
+{{- if gt $grace 86400 -}}
+{{- fail (printf "terminationGracePeriodSeconds must be at most 86400 (got %d): the connector rejects a longer grace period." $grace) -}}
 {{- end -}}
-{{- $minGrace := add $drainSeconds 15 | int -}}
-{{- $grace := $minGrace -}}
-{{- $explicitGrace := ternary "" (toString .Values.terminationGracePeriodSeconds) (kindIs "invalid" .Values.terminationGracePeriodSeconds) -}}
-{{- if $explicitGrace -}}
-{{- if lt (int $explicitGrace) $minGrace -}}
-{{- $drainLabel := ternary (printf "pipes.drainGrace (%s)" $drainGrace) "the default pipe drain grace (30s)" (ne $drainGrace "") -}}
-{{- fail (printf "terminationGracePeriodSeconds (%d) must be at least %s plus 15 seconds, so the pod is not killed mid-drain. Leave it unset to derive it." (int $explicitGrace) $drainLabel) -}}
-{{- end -}}
-{{- $grace = int $explicitGrace -}}
+{{- if lt $grace 16 -}}
+{{- fail (printf "terminationGracePeriodSeconds must be at least 16 (got %d): the connector keeps 15 seconds of it for shutdown and drains for the rest." $grace) -}}
 {{- end -}}
 {{- if and .Values.upstreamTLS.caFile $hasUpstreamTLS }}
 {{- fail "upstreamTLS.caFile cannot be combined with upstreamTLS.caPEM or upstreamTLS.existingSecret; set only one CA source." }}
@@ -242,6 +232,10 @@ spec:
                   resource: limits.memory
                   divisor: "1"
             {{- end }}
+            {{- /* The downward API cannot expose spec.terminationGracePeriodSeconds,
+                   so the chart passes it. The connector drains for this minus 15 s. */}}
+            - name: TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS
+              value: {{ $grace | toString | quote }}
             {{- with .Values.redaction.maxConcurrent }}
             - name: TRAVERSAL_REDACTION_MAX_CONCURRENT
               value: {{ . | toString | quote }}
@@ -250,7 +244,7 @@ spec:
             - name: TRAVERSAL_UNCOVERED_STREAM_MAX_LIFETIME
               value: {{ . | toString | quote }}
             {{- end }}
-            {{- range $key, $name := dict "capabilityIssuer" "TRAVERSAL_CAPABILITY_ISSUER" "capabilityKeys" "TRAVERSAL_CAPABILITY_KEYS" "maxPipes" "TRAVERSAL_PIPES_MAX" "maxLifetime" "TRAVERSAL_PIPES_MAX_LIFETIME" "idleTimeout" "TRAVERSAL_PIPES_IDLE_TIMEOUT" "drainGrace" "TRAVERSAL_PIPES_DRAIN_GRACE" "tunnelCount" "TRAVERSAL_TUNNELS_COUNT" "tunnelsConnectTo" "TRAVERSAL_TUNNELS_CONNECT_TO" "egressProxy" "TRAVERSAL_PIPES_EGRESS_PROXY" "egressProxyResolves" "TRAVERSAL_PIPES_EGRESS_PROXY_RESOLVES" "forbiddenCIDRs" "TRAVERSAL_PIPES_FORBIDDEN_CIDRS" "pipeMaxStreams" "TRAVERSAL_PIPES_MAX_STREAMS" "pipeStreamWindowKB" "TRAVERSAL_PIPES_STREAM_WINDOW_KB" "pipeConnectionWindowKB" "TRAVERSAL_PIPES_CONNECTION_WINDOW_KB" }}
+            {{- range $key, $name := dict "capabilityIssuer" "TRAVERSAL_CAPABILITY_ISSUER" "capabilityKeys" "TRAVERSAL_CAPABILITY_KEYS" "maxPipes" "TRAVERSAL_PIPES_MAX" "maxLifetime" "TRAVERSAL_PIPES_MAX_LIFETIME" "idleTimeout" "TRAVERSAL_PIPES_IDLE_TIMEOUT" "tunnelCount" "TRAVERSAL_TUNNELS_COUNT" "tunnelsConnectTo" "TRAVERSAL_TUNNELS_CONNECT_TO" "egressProxy" "TRAVERSAL_PIPES_EGRESS_PROXY" "egressProxyResolves" "TRAVERSAL_PIPES_EGRESS_PROXY_RESOLVES" "forbiddenCIDRs" "TRAVERSAL_PIPES_FORBIDDEN_CIDRS" "pipeMaxStreams" "TRAVERSAL_PIPES_MAX_STREAMS" "pipeStreamWindowKB" "TRAVERSAL_PIPES_STREAM_WINDOW_KB" "pipeConnectionWindowKB" "TRAVERSAL_PIPES_CONNECTION_WINDOW_KB" }}
             {{- with get $.Values.pipes $key }}
             - name: {{ $name }}
               value: {{ . | toString | quote }}

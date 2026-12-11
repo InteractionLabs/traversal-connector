@@ -36,7 +36,9 @@ type Tunnels struct {
 	// pinned keys' IDs.
 	Roots, Kids []string
 	// DrainGrace is the longest a stopping connector waits for requests in
-	// flight (TRAVERSAL_PIPES_DRAIN_GRACE); zero means defaultDrainGrace.
+	// flight; zero means defaultDrainGrace. New derives it from the pod's
+	// termination grace (TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS less
+	// stopOverhead) or TRAVERSAL_PIPES_DRAIN_GRACE.
 	DrainGrace time.Duration
 
 	up       atomic.Int64
@@ -45,15 +47,17 @@ type Tunnels struct {
 }
 
 const (
-	// defaultDrainGrace is Tunnels.DrainGrace when it is not set. It is the
-	// most a drain waits: it ends as soon as the requests in flight have
-	// finished, so an idle connector stops at once and the grace only
-	// matters while requests are in flight. The drain is followed by the
-	// probe server's shutdown (up to 5 s) and the telemetry exporters'
-	// shared 5 s flush, so a stop takes at most the grace plus about 10 s.
-	// The pod's terminationGracePeriodSeconds must cover that: the chart's
-	// render fails for a TRAVERSAL_PIPES_DRAIN_GRACE that needs more.
+	// defaultDrainGrace is Tunnels.DrainGrace when neither the pod's
+	// termination grace nor TRAVERSAL_PIPES_DRAIN_GRACE sets it. A drain
+	// ends as soon as the requests in flight have finished, so an idle
+	// connector stops at once and the grace only matters while requests are
+	// in flight.
 	defaultDrainGrace = 30 * time.Second
+	// stopOverhead is what a stop needs after the drain: up to 5 s for the
+	// probe server's shutdown, 5 s for the telemetry exporters' flush, and
+	// 5 s of margin. The pod's termination grace less this is the longest
+	// drain that finishes before the kubelet kills the pod.
+	stopOverhead = 15 * time.Second
 	// dialTimeout bounds a tunnel's dial and TLS handshake.
 	dialTimeout = 15 * time.Second
 	// stableAfter is how long a tunnel must last for the redial backoff to
