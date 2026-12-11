@@ -18,11 +18,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/InteractionLabs/traversal-connector/connector-lib/capability"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/capability/capabilitytest"
@@ -31,6 +34,7 @@ import (
 	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 	"github.com/InteractionLabs/traversal-connector/internal/telemetry"
 	"github.com/InteractionLabs/traversal-connector/internal/upstream"
+	"github.com/InteractionLabs/traversal-connector/internal/version"
 )
 
 // connectorConfig is a connector config whose client certificate names
@@ -102,8 +106,8 @@ func TestNew(t *testing.T) {
 	}{
 		{name: "defaults", spiffeID: orgScoped, check: func(tunnels *Tunnels) string {
 			if tunnels.Count != 2 || tunnels.Addr != "edge.example.com:443" ||
-				tunnels.Server.MaxPipes != 200 || !slices.Equal(tunnels.Kids, []string{"k1"}) ||
-				len(tunnels.Roots) != 0 || tunnels.DrainGrace != 30*time.Second {
+				tunnels.Server.MaxPipes != 200 || !slices.Equal(tunnels.Hello.Kids, []string{"k1"}) ||
+				len(tunnels.Hello.Roots) != 0 || tunnels.DrainGrace != 30*time.Second {
 				return "defaults not applied"
 			}
 			return ""
@@ -303,6 +307,37 @@ func testRoot(t *testing.T) *capabilitytest.Root {
 
 func rootPEM(root *capabilitytest.Root) string { return string(capabilitytest.RootsPEM(root)) }
 
+// TestNewPreface: the tunnels report the connector's release, its host name
+// and a boot ID made as they are built; a value the preface cannot carry is
+// warned about then, once.
+func TestNewPreface(t *testing.T) {
+	t.Setenv("TRAVERSAL_CAPABILITY_ISSUER", "traversal-raw-tunnel/test")
+	t.Setenv("TRAVERSAL_CAPABILITY_KEYS", keysPEM)
+	cfg := connectorConfig(t, "spiffe://traversal.com/tenant/"+org+"/acme")
+	released := version.Version
+	version.Version = "not a version"
+	t.Cleanup(func() { version.Version = released })
+	var logs strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	tunnels, err := New(cfg, http.NotFoundHandler())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, _ := os.Hostname()
+	h := tunnels.Hello
+	if boot, err := uuid.Parse(h.Boot); err != nil || boot.String() != h.Boot ||
+		h.Pod != host || h.Commit != version.Commit {
+		t.Errorf("preface %+v", h)
+	}
+	if strings.Count(logs.String(), "level=WARN") != 1 ||
+		!strings.Contains(logs.String(), "fields=[version]") {
+		t.Errorf("want one warning naming version:\n%s", logs.String())
+	}
+}
+
 // TestRootsVerifyForTheControllerHost: with TRAVERSAL_CAPABILITY_ROOTS alone,
 // the connector trusts a capability whose environment certificate names the
 // host of TRAVERSAL_CONTROLLER_URL, and no other host.
@@ -318,9 +353,9 @@ func TestRootsVerifyForTheControllerHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(tunnels.Roots, []string{rawpipe.RootFingerprint(root.DER)}) ||
-		len(tunnels.Kids) != 0 {
-		t.Fatalf("reported trust: roots %v kids %v", tunnels.Roots, tunnels.Kids)
+	if !slices.Equal(tunnels.Hello.Roots, []string{rawpipe.RootFingerprint(root.DER)}) ||
+		len(tunnels.Hello.Kids) != 0 {
+		t.Fatalf("reported trust: roots %v kids %v", tunnels.Hello.Roots, tunnels.Hello.Kids)
 	}
 	for host, want := range map[string]bool{"edge.example.com": true, "edge.other.com": false} {
 		claims := capabilitytest.Claims(capability.IssuerPrefix+"test", connector,
