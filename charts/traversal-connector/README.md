@@ -61,7 +61,7 @@ TOML formats, validation, and switching sources.
 
 ## Disruption and draining
 
-A node autoscaler such as Karpenter consolidates nodes, and a node drain
+A node autoscaler consolidates or replaces nodes, and a node drain
 evicts pods: voluntary disruptions that can take several replicas at once. A
 stopping connector refuses new pipes, then lets open ones finish for
 `pipes.drainGrace` (default `20s`) before it ends them.
