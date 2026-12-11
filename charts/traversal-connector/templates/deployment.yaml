@@ -27,7 +27,8 @@
 {{- /* terminationGracePeriodSeconds is the single setting for how long a
        stopping connector may take. The connector drains for this minus 15 s (up
        to 5 s of HTTP shutdown, 5 s for telemetry to flush, and 5 s of margin),
-       so it is never killed mid-drain. It is computed once, for both the pod
+       so it is never killed mid-drain. A native telemetry sidecar stops after
+       the connector, within the margin. It is computed once, for both the pod
        spec and the env var, so they cannot diverge. */}}
 {{- $graceText := toString .Values.terminationGracePeriodSeconds -}}
 {{- if not (regexMatch `^[0-9]+$` $graceText) -}}
@@ -372,7 +373,18 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
         {{- if $sidecarEnabled }}
+        {{- /* On Kubernetes 1.29+ this is a native sidecar: it gets SIGTERM only
+               after the connector exits, so telemetry from the drain still has a
+               receiver. A regular container stops when the drain starts. Pod spec
+               keys are unordered, so the item can open initContainers here. */}}
+        {{- $nativeSidecar := semverCompare ">=1.29-0" .Capabilities.KubeVersion.Version }}
+        {{- if $nativeSidecar }}
+      initContainers:
+        {{- end }}
         - name: telemetry-sidecar
+          {{- if $nativeSidecar }}
+          restartPolicy: Always
+          {{- end }}
           image: "{{ $sidecar.image.repository }}:{{ $sidecar.image.tag }}"
           imagePullPolicy: {{ $sidecar.image.pullPolicy }}
           args:

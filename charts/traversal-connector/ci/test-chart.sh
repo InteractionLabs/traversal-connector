@@ -94,6 +94,14 @@ sidecar_env() {
 # Kyverno's require-pod-probes ask of every container.
 assert_contains "$tmp_dir/sidecar.yaml" "GET /-/healthy HTTP/1.0"
 assert_contains "$tmp_dir/sidecar.yaml" "GET /-/ready HTTP/1.0"
+# From Kubernetes 1.29 the sidecar is a native sidecar, so it outlives the
+# connector's drain; older clusters run it as a regular container.
+render sidecar-native "$fixtures/sidecar-values.yaml" --kube-version 1.29.0
+assert_contains "$tmp_dir/sidecar-native.yaml" $'      initContainers:\n        - name: telemetry-sidecar\n          restartPolicy: Always\n'
+render sidecar-regular "$fixtures/sidecar-values.yaml" --kube-version 1.28.0
+assert_contains "$tmp_dir/sidecar-regular.yaml" $'        - name: telemetry-sidecar\n          image: '
+assert_not_contains "$tmp_dir/sidecar-regular.yaml" 'initContainers'
+assert_not_contains "$tmp_dir/sidecar-regular.yaml" 'restartPolicy'
 
 # The sidecar egresses over the transport otel.protocol selects for the
 # connector, to the endpoints the connector would export to directly. The

@@ -85,6 +85,10 @@ connector exits at once, so the time only matters while requests are in flight.
   shutdown, telemetry flush, and margin), so the default is a 30 second drain.
   Size it to the longest request you expect. It must be a whole number of
   seconds, 16 to 86400; the chart fails to render otherwise.
+- On Kubernetes 1.29 and later, the telemetry sidecar runs as a native sidecar
+  and stops only after the connector exits, so telemetry from the drain still
+  reaches Traversal. On older clusters it is a regular container and stops when
+  the drain starts.
 - `topologySpreadConstraints` is passed to the pod as given. Spreading replicas
   across nodes limits how many of them one node removal takes at once.
 
