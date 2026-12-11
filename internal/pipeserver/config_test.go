@@ -73,7 +73,7 @@ func TestNew(t *testing.T) {
 		{name: "defaults", spiffeID: orgScoped, check: func(tunnels *Tunnels) string {
 			if tunnels.Count != 2 || tunnels.Addr != "edge.example.com:443" ||
 				tunnels.Server.MaxPipes != 200 || !slices.Equal(tunnels.Kids, []string{"k1"}) ||
-				len(tunnels.Roots) != 0 || tunnels.DrainGrace != 20*time.Second {
+				len(tunnels.Roots) != 0 || tunnels.DrainGrace != 30*time.Second {
 				return "defaults not applied"
 			}
 			return ""

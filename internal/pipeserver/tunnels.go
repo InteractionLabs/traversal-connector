@@ -35,8 +35,8 @@ type Tunnels struct {
 	// reported in the preface: each root's rawpipe.RootFingerprint, and the
 	// pinned keys' IDs.
 	Roots, Kids []string
-	// DrainGrace is how long a stopping connector lets open pipes finish
-	// (TRAVERSAL_PIPES_DRAIN_GRACE); zero means defaultDrainGrace.
+	// DrainGrace is the longest a stopping connector waits for requests in
+	// flight (TRAVERSAL_PIPES_DRAIN_GRACE); zero means defaultDrainGrace.
 	DrainGrace time.Duration
 
 	up       atomic.Int64
@@ -45,13 +45,15 @@ type Tunnels struct {
 }
 
 const (
-	// defaultDrainGrace is Tunnels.DrainGrace when it is not set. The drain
-	// is followed by the probe server's shutdown (up to 5 s) and the
-	// telemetry exporters' shared 5 s flush, so a stop takes at most the
-	// grace plus about 10 s. The pod's terminationGracePeriodSeconds must
-	// cover that: the chart's 40 s covers the default, and its render fails
-	// for a TRAVERSAL_PIPES_DRAIN_GRACE that needs more.
-	defaultDrainGrace = 20 * time.Second
+	// defaultDrainGrace is Tunnels.DrainGrace when it is not set. It is the
+	// most a drain waits: it ends as soon as the requests in flight have
+	// finished, so an idle connector stops at once and the grace only
+	// matters while requests are in flight. The drain is followed by the
+	// probe server's shutdown (up to 5 s) and the telemetry exporters'
+	// shared 5 s flush, so a stop takes at most the grace plus about 10 s.
+	// The pod's terminationGracePeriodSeconds must cover that: the chart's
+	// render fails for a TRAVERSAL_PIPES_DRAIN_GRACE that needs more.
+	defaultDrainGrace = 30 * time.Second
 	// dialTimeout bounds a tunnel's dial and TLS handshake.
 	dialTimeout = 15 * time.Second
 	// stableAfter is how long a tunnel must last for the redial backoff to
@@ -60,8 +62,10 @@ const (
 )
 
 // Start holds the tunnels until ctx is done, then drains: no more redials,
-// new pipes refused with connector_draining, open ones given DrainGrace. The
-// returned channel closes once the tunnels are closed.
+// new pipes refused with connector_draining, open ones told to stop (a
+// GOAWAY) and given up to DrainGrace for their requests in flight. The
+// returned channel closes once the tunnels are closed, as soon as those
+// requests have finished.
 func (t *Tunnels) Start(ctx context.Context) <-chan struct{} {
 	// The tunnels outlive ctx so pipes already on their way are refused
 	// rather than reset.
