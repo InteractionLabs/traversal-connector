@@ -157,23 +157,20 @@ func (e otlpEndpoint) validate() error {
 
 	u, err := url.Parse(e.value)
 	if err != nil {
-		return fmt.Errorf("invalid %s: %w", e.envVar, err)
+		return fmt.Errorf("invalid %s: it does not parse as a URL", e.envVar)
 	}
 	// Hostname(), not Host: "https://:4317" parses with a non-empty Host of
 	// ":4317" and no hostname at all. An exporter resolves that to localhost and
 	// drops every batch. This check closes that silent gap.
 	if u.Hostname() == "" {
-		return fmt.Errorf(
-			"%s must be an https:// URL including a host (got %q)",
-			e.envVar, u.Redacted(),
-		)
+		return fmt.Errorf("%s must be an https:// URL including a host", e.envVar)
 	}
 	// url.Parse rejects a non-numeric port but not an out-of-range one, and a
 	// port nothing can listen on fails at export rather than at startup.
 	if port := u.Port(); port != "" {
 		if n, convErr := strconv.Atoi(port); convErr != nil || n < 1 || n > maxTCPPort {
 			return fmt.Errorf(
-				"%s has an out-of-range port %q", e.envVar, port,
+				"%s has an out-of-range port: it must be 1 to %d", e.envVar, maxTCPPort,
 			)
 		}
 	}
@@ -183,12 +180,10 @@ func (e otlpEndpoint) validate() error {
 	if u.Scheme == "http" && isLoopbackHost(u.Hostname()) {
 		return nil
 	}
-	// Redacted() keeps a credential embedded in the endpoint out of the startup
-	// error, which is logged and may be shipped off-host.
 	return fmt.Errorf(
-		"%s must be an https:// URL (got %q); http:// is accepted only on "+
+		"%s must be an https:// URL; http:// is accepted only on "+
 			"loopback, where a colocated telemetry forwarder receives it",
-		e.envVar, u.Redacted(),
+		e.envVar,
 	)
 }
 
@@ -223,7 +218,7 @@ func isLoopbackHost(host string) bool {
 func validateControllerConnection(cfg Static) error {
 	u, err := url.Parse(cfg.TraversalControllerURL)
 	if err != nil {
-		return fmt.Errorf("invalid TRAVERSAL_CONTROLLER_URL: %w", err)
+		return errors.New("invalid TRAVERSAL_CONTROLLER_URL: it does not parse as a URL")
 	}
 
 	switch u.Scheme {
@@ -255,11 +250,8 @@ func validateControllerConnection(cfg Static) error {
 			)
 		}
 	default:
-		return fmt.Errorf(
-			"TRAVERSAL_CONTROLLER_URL has unsupported scheme %q; "+
-				"expected http:// or https://",
-			u.Scheme,
-		)
+		return errors.New("TRAVERSAL_CONTROLLER_URL has an unsupported scheme; " +
+			"expected http:// or https://")
 	}
 	return nil
 }

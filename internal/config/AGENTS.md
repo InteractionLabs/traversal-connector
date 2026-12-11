@@ -22,10 +22,18 @@ Every setting is in one of two structs:
 - **`Static`** settings are read once, at startup, so a new value takes
   effect at the next restart. Code reads them as `cfg.Static`.
 
+## Reporting
+
+`Describe` (`describe.go`) reports every setting to Traversal when the edge
+controller asks and telemetry is on: its default, local value, override, and
+the value it runs. Settings should specify a `show` tag to redact secrets or
+sensitive values. Errors from `Derive` and `Check` are logged and reported,
+so they may show a value only as its `show` tag allows.
+
 ## Adding a setting
 
 1. Add the setting to `Static` or `Runtime` in `settings/settings.go`.
-2. If the type of the setting is not string, bool, number or duration, it must read its own value with an `UnmarshalText` method, next to the type.
+2. If the type of the setting is not string, bool, number or duration, it must serialize and deserialize its own value with `UnmarshalText` and `MarshalText` methods.
 3. If its value is computed from other settings, compute it in `Derive`.
 4. If it must agree with other settings, check that in `Check`.
 

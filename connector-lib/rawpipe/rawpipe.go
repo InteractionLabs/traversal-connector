@@ -28,7 +28,7 @@ const (
 	DrainMethod = "TRAVERSAL-DRAIN"
 	// DescribeMethod asks for the connector's configuration: it answers 200
 	// with a JSON report whose shape is the connector's own, and which never
-	// holds a secret.
+	// holds a secret, or 403 when the connector's telemetry is disabled.
 	DescribeMethod = "TRAVERSAL-DESCRIBE"
 	// RestartMethod asks the connector to restart: it answers 202, then
 	// stops as on SIGTERM, draining first, and its container's restart

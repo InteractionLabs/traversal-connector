@@ -550,7 +550,7 @@ the connector refuses to start without it.
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | (required) | OTLP endpoint for logs. Must be an `https://` URL. Logs also always go to stdout. |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | (empty) | `grpc` or `http/protobuf` selects gRPC; `http/json` (or empty) selects HTTP. |
 | `OTEL_EXPORTER_OTLP_CONNECT_TO` | (none) | Optional curl `--connect-to`-style `host:port` override shared by metrics, traces, and logs. Only the TCP connection destination changes; logical endpoint scheme and path, HTTP Host/gRPC `:authority`, TLS SNI, and certificate verification remain unchanged. All three endpoints must be reachable through the one socket. Cannot be combined with `EGRESS_PROXY_URL`; it is cleared when telemetry is disabled. |
-| `TRAVERSAL_DISABLE_TELEMETRY` | `false` | Opts out of all telemetry export. **Strongly discouraged**. Traversal cannot diagnose or assist with issues in a deployment that reports nothing. |
+| `TRAVERSAL_DISABLE_TELEMETRY` | `false` | Opts out of all telemetry export, and stops the connector's settings report to Traversal. **Strongly discouraged**. Traversal cannot diagnose or assist with issues in a deployment that reports nothing. |
 
 Point all three endpoints either at a collector you operate or at the ingest
 endpoints supplied with your deployment. Their shape follows the transport: `grpc`

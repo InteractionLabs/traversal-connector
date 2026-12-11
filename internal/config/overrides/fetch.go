@@ -82,8 +82,8 @@ func NewFetcher(s settings.Static) (*Fetcher, error) {
 	_, err = meter.Float64ObservableGauge(telemetry.MetricConfigStaleness,
 		metric.WithUnit("s"),
 		metric.WithFloat64Callback(func(_ context.Context, o metric.Float64Observer) error {
-			if last := f.lastSuccess.Load(); last != 0 {
-				o.Observe(time.Since(time.Unix(0, last)).Seconds())
+			if last := f.LastSuccess(); !last.IsZero() {
+				o.Observe(time.Since(last).Seconds())
 			}
 			return nil
 		}))
@@ -91,6 +91,15 @@ func NewFetcher(s settings.Static) (*Fetcher, error) {
 		return nil, fmt.Errorf("config staleness metric: %w", err)
 	}
 	return f, nil
+}
+
+// LastSuccess is when a fetch last succeeded: a 200, a 304, or the gateway's
+// marked 404. It is zero before one has.
+func (f *Fetcher) LastSuccess() time.Time {
+	if last := f.lastSuccess.Load(); last != 0 {
+		return time.Unix(0, last)
+	}
+	return time.Time{}
 }
 
 // overridesURL is the controller's origin with the gateway's fixed path for

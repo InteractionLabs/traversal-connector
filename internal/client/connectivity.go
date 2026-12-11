@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/InteractionLabs/traversal-connector/connector-lib/httpconnect"
+	"github.com/InteractionLabs/traversal-connector/internal/config"
 	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 )
 
@@ -63,11 +65,7 @@ func CheckConnectivity(cfg settings.Static) error {
 	if cfg.EgressProxyURL != "" {
 		egressProxyURL, err = url.Parse(cfg.EgressProxyURL)
 		if err != nil {
-			slog.Error(
-				"connectivity test: invalid EGRESS_PROXY_URL, skipping proxy tests",
-				"egress_proxy_url", cfg.EgressProxyURL,
-				"error", err,
-			)
+			slog.Error("connectivity test: invalid EGRESS_PROXY_URL, skipping proxy tests")
 			egressProxyURL = nil
 		}
 	}
@@ -363,10 +361,12 @@ func testHTTPTransportViaProxy(
 	caPool *x509.CertPool,
 ) {
 	label := "proxy-http-transport"
+	shownURL := config.WithoutCredentials(controllerUrl)
+	shownProxy := config.WithoutCredentials(egressProxyURL.String())
 	slog.Info(
 		fmt.Sprintf("connectivity test [%s]: starting", label),
-		"traversal_controller_url", controllerUrl,
-		"egress_proxy_url", egressProxyURL.String(),
+		"traversal_controller_url", shownURL,
+		"egress_proxy_url", shownProxy,
 		"target_address", targetAddr,
 	)
 
@@ -396,8 +396,8 @@ func testHTTPTransportViaProxy(
 			"connectivity test [%s]: sending GET via http.Transport",
 			label,
 		),
-		"url", reqURL,
-		"proxy", egressProxyURL.String(),
+		"url", shownURL,
+		"proxy", shownProxy,
 	)
 
 	start := time.Now()
@@ -405,14 +405,17 @@ func testHTTPTransportViaProxy(
 	elapsed := time.Since(start)
 
 	if err != nil {
+		if urlErr, ok := errors.AsType[*url.Error](err); ok {
+			err = urlErr.Err // without its URL
+		}
 		slog.Warn(
 			fmt.Sprintf(
 				"connectivity test [%s]: "+
 					"FAILED — http.Transport request",
 				label,
 			),
-			"url", reqURL,
-			"proxy", egressProxyURL.String(),
+			"url", shownURL,
+			"proxy", shownProxy,
 			"latency", elapsed.String(),
 			"error", err,
 		)
@@ -430,8 +433,8 @@ func testHTTPTransportViaProxy(
 			"connectivity test [%s]: OK — got HTTP response",
 			label,
 		),
-		"url", reqURL,
-		"proxy", egressProxyURL.String(),
+		"url", shownURL,
+		"proxy", shownProxy,
 		"latency", elapsed.String(),
 		"status", resp.Status,
 		"status_code", resp.StatusCode,
