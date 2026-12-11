@@ -12,16 +12,16 @@ import (
 // --- default_replacement -----------------------------------------------------
 
 func TestRedactor_DefaultReplacement_FallsBackToREDACTED(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{{
 			Name:    "email",
 			Type:    ruleTypeRegexStructured,
 			Pattern: `[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`,
 			// Replacement intentionally omitted.
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	got, _, err := r.ApplyJSON(context.Background(), "", []byte(`{"msg":"ping user@example.com"}`))
@@ -34,16 +34,16 @@ func TestRedactor_DefaultReplacement_FallsBackToREDACTED(t *testing.T) {
 }
 
 func TestRedactor_DefaultReplacement_FileLevel(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		DefaultReplacement: "[HIDDEN]",
 		Rules: []Rule{{
 			Name:    "email",
 			Type:    ruleTypeRegexStructured,
 			Pattern: `[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`,
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	got, _, err := r.ApplyJSON(context.Background(), "", []byte(`{"msg":"ping user@example.com"}`))
@@ -56,8 +56,7 @@ func TestRedactor_DefaultReplacement_FileLevel(t *testing.T) {
 }
 
 func TestRedactor_DefaultReplacement_RuleOverridesFile(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		DefaultReplacement: "[HIDDEN]",
 		Rules: []Rule{{
 			Name:        "email",
@@ -65,8 +64,9 @@ func TestRedactor_DefaultReplacement_RuleOverridesFile(t *testing.T) {
 			Pattern:     `[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`,
 			Replacement: "[EMAIL]",
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	got, _, err := r.ApplyJSON(context.Background(), "", []byte(`{"msg":"ping user@example.com"}`))
@@ -81,16 +81,16 @@ func TestRedactor_DefaultReplacement_RuleOverridesFile(t *testing.T) {
 // --- ApplyJSON: no structured rules -> passthrough --------------------------
 
 func TestRedactor_ApplyJSON_NoStructuredRules_ReturnsSrcUnchanged(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{{
 			Name:        "legacy-email",
 			Type:        ruleTypeRegex, // not structured
 			Pattern:     `[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`,
 			Replacement: "[EMAIL]",
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	src := []byte(`{"msg":"user@example.com"}`)
@@ -104,18 +104,18 @@ func TestRedactor_ApplyJSON_NoStructuredRules_ReturnsSrcUnchanged(t *testing.T) 
 }
 
 func TestRedactor_ApplyJSON_InvalidJSONReturnsError(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{{
 			Name:    "email",
 			Type:    ruleTypeRegexStructured,
 			Pattern: `[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`,
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
-	_, _, err := r.ApplyJSON(context.Background(), "", []byte("not json {{{"))
+	_, _, err = r.ApplyJSON(context.Background(), "", []byte("not json {{{"))
 	if err == nil {
 		t.Fatal("expected error for invalid JSON, got nil")
 	}
@@ -124,16 +124,16 @@ func TestRedactor_ApplyJSON_InvalidJSONReturnsError(t *testing.T) {
 // --- ApplyJSON: per-field redaction with no filters --------------------------
 
 func TestRedactor_ApplyJSON_RedactsAllStringFields_NoFilters(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{{
 			Name:        "email",
 			Type:        ruleTypeRegexStructured,
 			Pattern:     `[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`,
 			Replacement: "[EMAIL]",
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	src := []byte(`{"message":"ping user@example.com","other":"meet bob@bar.io"}`)
@@ -158,8 +158,7 @@ func TestRedactor_ApplyJSON_RedactsAllStringFields_NoFilters(t *testing.T) {
 // --- ApplyJSON: redact_fields allowlist --------------------------------------
 
 func TestRedactor_ApplyJSON_RedactFields_OnlyListedFieldsRedacted(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{{
 			Name:         "email",
 			Type:         ruleTypeRegexStructured,
@@ -167,8 +166,9 @@ func TestRedactor_ApplyJSON_RedactFields_OnlyListedFieldsRedacted(t *testing.T) 
 			Replacement:  "[EMAIL]",
 			RedactFields: []string{"message"},
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	src := []byte(`{"message":"ping user@example.com","other":"meet bob@bar.io"}`)
@@ -192,8 +192,7 @@ func TestRedactor_ApplyJSON_RedactFields_OnlyListedFieldsRedacted(t *testing.T) 
 // --- ApplyJSON: skip_fields blocklist ----------------------------------------
 
 func TestRedactor_ApplyJSON_SkipFields_ListedFieldsNotRedacted(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{{
 			Name:        "email",
 			Type:        ruleTypeRegexStructured,
@@ -201,8 +200,9 @@ func TestRedactor_ApplyJSON_SkipFields_ListedFieldsNotRedacted(t *testing.T) {
 			Replacement: "[EMAIL]",
 			SkipFields:  []string{"safe"},
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	src := []byte(`{"message":"ping user@example.com","safe":"meet bob@bar.io"}`)
@@ -226,8 +226,7 @@ func TestRedactor_ApplyJSON_SkipFields_ListedFieldsNotRedacted(t *testing.T) {
 // --- ApplyJSON: both filters set on same rule -- blocklist wins on overlap --
 
 func TestRedactor_ApplyJSON_RedactAndSkip_BlocklistWinsOnOverlap(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{{
 			Name:         "email",
 			Type:         ruleTypeRegexStructured,
@@ -236,8 +235,9 @@ func TestRedactor_ApplyJSON_RedactAndSkip_BlocklistWinsOnOverlap(t *testing.T) {
 			RedactFields: []string{"a", "b"},
 			SkipFields:   []string{"b"}, // overlap with allowlist
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	src := []byte(`{"a":"x@y.com","b":"x@y.com","c":"x@y.com"}`)
@@ -264,8 +264,7 @@ func TestRedactor_ApplyJSON_RedactAndSkip_BlocklistWinsOnOverlap(t *testing.T) {
 // --- ApplyJSON: nested fields use pipe-delimited paths ----------------------
 
 func TestRedactor_ApplyJSON_NestedFields_PipeDelimitedPath(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{{
 			Name:         "email",
 			Type:         ruleTypeRegexStructured,
@@ -273,8 +272,9 @@ func TestRedactor_ApplyJSON_NestedFields_PipeDelimitedPath(t *testing.T) {
 			Replacement:  "[EMAIL]",
 			RedactFields: []string{"body|message"},
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	src := []byte(`{"body":{"message":"x@y.com","other":"a@b.com"},"top":"c@d.com"}`)
@@ -302,8 +302,7 @@ func TestRedactor_ApplyJSON_NestedFields_PipeDelimitedPath(t *testing.T) {
 // --- ApplyJSON: arrays inherit parent field path ----------------------------
 
 func TestRedactor_ApplyJSON_ArrayElementsInheritParentPath(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{{
 			Name:         "email",
 			Type:         ruleTypeRegexStructured,
@@ -311,8 +310,9 @@ func TestRedactor_ApplyJSON_ArrayElementsInheritParentPath(t *testing.T) {
 			Replacement:  "[EMAIL]",
 			RedactFields: []string{"emails"},
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	src := []byte(`{"emails":["a@b.com","c@d.com"],"other":["e@f.com"]}`)
@@ -336,8 +336,7 @@ func TestRedactor_ApplyJSON_ArrayElementsInheritParentPath(t *testing.T) {
 // --- ApplyJSON: multiple rules with different filters ----------------------
 
 func TestRedactor_ApplyJSON_MultipleRulesDifferentFields(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{
 			{
 				Name:         "email",
@@ -354,8 +353,9 @@ func TestRedactor_ApplyJSON_MultipleRulesDifferentFields(t *testing.T) {
 				RedactFields: []string{"notes"},
 			},
 		},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	src := []byte(`{"message":"a@b.com 123-45-6789","notes":"a@b.com 123-45-6789"}`)
@@ -379,16 +379,16 @@ func TestRedactor_ApplyJSON_MultipleRulesDifferentFields(t *testing.T) {
 // --- Full-document Apply: structured rules are skipped entirely -------------
 
 func TestRedactor_Apply_StructuredRule_DoesNotFireOnBytes(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{{
 			Name:        "email",
 			Type:        ruleTypeRegexStructured,
 			Pattern:     `[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`,
 			Replacement: "[EMAIL]",
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	// Structured rules only fire on the per-field ApplyJSON path. Apply leaves
@@ -404,8 +404,7 @@ func TestRedactor_Apply_StructuredRule_DoesNotFireOnBytes(t *testing.T) {
 // --- Mixed rule types: only legacy fires on Apply ---------------------------
 
 func TestRedactor_Apply_MixedTypes_OnlyLegacyFires(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{
 			{
 				Name:        "legacy-email",
@@ -420,8 +419,9 @@ func TestRedactor_Apply_MixedTypes_OnlyLegacyFires(t *testing.T) {
 				Replacement: "[SSN]",
 			},
 		},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	// Only the legacy regex rule fires byte-level; the structured rule is skipped.
@@ -433,8 +433,7 @@ func TestRedactor_Apply_MixedTypes_OnlyLegacyFires(t *testing.T) {
 }
 
 func TestRedactor_ApplyJSON_LegacyRegexRulesAreIgnored(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{
 			{
 				Name:        "legacy-email",
@@ -449,8 +448,9 @@ func TestRedactor_ApplyJSON_LegacyRegexRulesAreIgnored(t *testing.T) {
 				Replacement: "[SSN]",
 			},
 		},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	src := []byte(`{"msg":"a@b.com / 123-45-6789"}`)
@@ -495,9 +495,9 @@ skip_fields = ["meta|hostname"]
 		t.Fatalf("toml unmarshal: %v", err)
 	}
 
-	r := NewRedactor()
-	if err := r.Update(&f); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	r, err := Compile(f)
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	src := []byte(
@@ -522,16 +522,16 @@ skip_fields = ["meta|hostname"]
 // --- New scope semantics: keys redacted, subtree match, top-level array -----
 
 func TestRedactor_ApplyJSON_NoFilter_RedactsKeysAndValues(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{{
 			Name:        "email",
 			Type:        ruleTypeRegexStructured,
 			Pattern:     `[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`,
 			Replacement: "[EMAIL]",
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	src := []byte(`{"user@example.com":"bob@bar.io","plain":"no email here"}`)
@@ -556,8 +556,7 @@ func TestRedactor_ApplyJSON_NoFilter_RedactsKeysAndValues(t *testing.T) {
 }
 
 func TestRedactor_ApplyJSON_RedactFields_AppliesToEntireSubtree(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{{
 			Name:         "email",
 			Type:         ruleTypeRegexStructured,
@@ -565,8 +564,9 @@ func TestRedactor_ApplyJSON_RedactFields_AppliesToEntireSubtree(t *testing.T) {
 			Replacement:  "[EMAIL]",
 			RedactFields: []string{"data"},
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	// Filter is "data" — every primary leaf reachable from "data" gets redacted,
@@ -595,8 +595,7 @@ func TestRedactor_ApplyJSON_RedactFields_AppliesToEntireSubtree(t *testing.T) {
 }
 
 func TestRedactor_ApplyJSON_RedactFields_RedactsNestedKeysInsideSubtree(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{{
 			Name:         "email",
 			Type:         ruleTypeRegexStructured,
@@ -604,8 +603,9 @@ func TestRedactor_ApplyJSON_RedactFields_RedactsNestedKeysInsideSubtree(t *testi
 			Replacement:  "[EMAIL]",
 			RedactFields: []string{"data"},
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	// Inside the "data" subtree, keys are redacted too. The addressing key
@@ -627,16 +627,16 @@ func TestRedactor_ApplyJSON_RedactFields_RedactsNestedKeysInsideSubtree(t *testi
 }
 
 func TestRedactor_ApplyJSON_TopLevelArray_NoFilter(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{{
 			Name:        "email",
 			Type:        ruleTypeRegexStructured,
 			Pattern:     `[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`,
 			Replacement: "[EMAIL]",
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	got, _, err := r.ApplyJSON(context.Background(), "", []byte(`["a@b.com","c@d.com","plain"]`))
@@ -657,18 +657,18 @@ func TestRedactor_ApplyJSON_TopLevelArray_NoFilter(t *testing.T) {
 }
 
 func TestRedactor_ApplyJSON_NumberMatching_RewrittenAsString(t *testing.T) {
-	r := NewRedactor()
 	// A credit-card-shaped pattern — matches a 16-digit run whether it's
 	// stored as a JSON string or a JSON number.
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{{
 			Name:        "cc",
 			Type:        ruleTypeRegexStructured,
 			Pattern:     `\b\d{16}\b`,
 			Replacement: "[CC]",
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	src := []byte(`{"as_string":"4111111111111111","as_number":4111111111111111,"untouched":42}`)
@@ -693,8 +693,7 @@ func TestRedactor_ApplyJSON_NumberMatching_RewrittenAsString(t *testing.T) {
 }
 
 func TestRedactor_ApplyJSON_SkipFields_ExcludesSubtreeIncludingKey(t *testing.T) {
-	r := NewRedactor()
-	if err := r.Update(&RulesFile{
+	r, err := Compile(RulesFile{
 		Rules: []Rule{{
 			Name:        "email",
 			Type:        ruleTypeRegexStructured,
@@ -702,8 +701,9 @@ func TestRedactor_ApplyJSON_SkipFields_ExcludesSubtreeIncludingKey(t *testing.T)
 			Replacement: "[EMAIL]",
 			SkipFields:  []string{"safe"},
 		}},
-	}); err != nil {
-		t.Fatalf("Update() error: %v", err)
+	})
+	if err != nil {
+		t.Fatalf("Compile() error: %v", err)
 	}
 
 	// "safe" is skipped: neither the key nor anything inside it is touched,
