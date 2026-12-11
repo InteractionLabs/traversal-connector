@@ -40,6 +40,17 @@ release namespace containing the key `redaction-rules.toml`.
 See the [connector redaction documentation](../../README.md#redaction) for the
 TOML format and validation.
 
+## Remote config overrides
+
+Let Traversal override the connector's settings without a redeploy:
+
+```yaml
+configUpdates:
+  enabled: true
+```
+
+See [remote config overrides](../../README.md#remote-config-overrides).
+
 ## Disruption and draining
 
 A node autoscaler consolidates or replaces nodes, and a node drain

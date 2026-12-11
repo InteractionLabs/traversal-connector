@@ -2,21 +2,20 @@ package config
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 )
 
-// TestSettingsTable: every setting has a key and an environment variable,
-// none shared, a default that is valid, and tags package config knows; every
-// Runtime setting is overridable.
+// TestSettingsTable: every setting has a key and, unless Traversal may
+// override it, an environment variable, none shared; a default that is
+// valid; and tags package config knows. Every Runtime setting is overridable.
 func TestSettingsTable(t *testing.T) {
 	var b built
 	keys, envs := map[string]bool{}, map[string]bool{}
 	for _, v := range []reflect.Value{reflect.ValueOf(&b.static).Elem(), reflect.ValueOf(&b.runtime).Elem()} {
 		for i := range v.NumField() {
 			sf := v.Type().Field(i)
-			if (sf.Tag.Get("key") == "") != (sf.Tag.Get("env") == "") {
-				t.Errorf("%s: a setting needs both a key and an env tag", sf.Name)
+			if sf.Tag.Get("key") == "" && sf.Tag.Get("env") != "" {
+				t.Errorf("%s: a setting with an env tag needs a key", sf.Name)
 			}
 		}
 	}
@@ -26,7 +25,10 @@ func TestSettingsTable(t *testing.T) {
 			t.Errorf("key %s is used twice", key)
 		}
 		keys[key] = true
-		for name := range strings.SplitSeq(f.tag.Get("env"), ",") {
+		if f.env() == "" && !f.overridable() {
+			t.Errorf("%s: a setting with no env tag must be overridable, or nothing sets it", key)
+		}
+		for _, name := range f.envs() {
 			if envs[name] {
 				t.Errorf("%s: %s is used twice", key, name)
 			}

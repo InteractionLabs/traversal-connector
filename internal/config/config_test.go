@@ -92,6 +92,7 @@ func defaults() (settings.Static, settings.Runtime) {
 		MaxDecodedResponseBodySizeMB: 256,
 		UncoveredStreamMaxLifetime:   15 * time.Minute,
 		RedactionReloadInterval:      10 * time.Second,
+		ConfigRefreshInterval:        30 * time.Second,
 	}
 }
 
@@ -349,6 +350,7 @@ func TestLoad_InvalidValues(t *testing.T) {
 		{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS", "15", "terminationGracePeriodSeconds"},
 		{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS", "86401", "terminationGracePeriodSeconds"},
 		{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS", "abc", "terminationGracePeriodSeconds"},
+		{"TRAVERSAL_CONFIG_ENABLED", "on", "configUpdates.enabled"},
 	} {
 		t.Run(c.env+"="+c.value, func(t *testing.T) {
 			setEnv(t, map[string]string{c.env: c.value})
@@ -1102,7 +1104,7 @@ func TestLoad_TLSDirUnreadableKeyNamesFSGroup(t *testing.T) {
 // clearEnv unsets every variable a setting is read from.
 func clearEnv() {
 	for _, f := range fields(&built{}) {
-		for name := range strings.SplitSeq(f.tag.Get("env"), ",") {
+		for _, name := range f.envs() {
 			_ = os.Unsetenv(name)
 		}
 	}
