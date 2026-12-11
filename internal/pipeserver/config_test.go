@@ -73,7 +73,7 @@ func TestNew(t *testing.T) {
 		{name: "defaults", spiffeID: orgScoped, check: func(tunnels *Tunnels) string {
 			if tunnels.Count != 2 || tunnels.Addr != "edge.example.com:443" ||
 				tunnels.Server.MaxPipes != 200 || !slices.Equal(tunnels.Kids, []string{"k1"}) ||
-				len(tunnels.Roots) != 0 {
+				len(tunnels.Roots) != 0 || tunnels.DrainGrace != 20*time.Second {
 				return "defaults not applied"
 			}
 			return ""
@@ -86,12 +86,14 @@ func TestNew(t *testing.T) {
 			"TRAVERSAL_PIPES_EGRESS_PROXY": "http://proxy:3128", "TRAVERSAL_PIPES_EGRESS_PROXY_RESOLVES": "true",
 			"TRAVERSAL_PIPES_FORBIDDEN_CIDRS": "10.9.0.0/16, fd00:1::/32",
 			"TRAVERSAL_PIPES_MAX_STREAMS":     "50", "TRAVERSAL_PIPES_STREAM_WINDOW_KB": "64",
+			"TRAVERSAL_PIPES_DRAIN_GRACE": "45s",
 		}, check: func(tunnels *Tunnels) string {
 			s := tunnels.Server
 			switch {
 			case tunnels.Count != 4 || tunnels.Addr != "10.0.0.1:443" || s.MaxPipes != 10 ||
 				s.PipeLimits.IdleTimeout != 0 || s.MaxLifetime != time.Hour ||
-				s.PipeLimits.MaxStreams != 50 || s.PipeLimits.StreamWindow != 64<<10:
+				s.PipeLimits.MaxStreams != 50 || s.PipeLimits.StreamWindow != 64<<10 ||
+				tunnels.DrainGrace != 45*time.Second:
 				return "settings not applied"
 			case forbidden(t, "10.9.1.1") != rawpipe.ForbiddenAddress:
 				return "TRAVERSAL_PIPES_FORBIDDEN_CIDRS not applied"
@@ -131,6 +133,15 @@ func TestNew(t *testing.T) {
 			env:     map[string]string{"TRAVERSAL_CAPABILITY_ROOTS": "roots"},
 			mutate:  func(c *config.Config) { c.TraversalControllerURL = "https://10.0.0.1" },
 			wantErr: "canonical controller host name"},
+		{name: "zero drain grace", spiffeID: orgScoped,
+			env:     map[string]string{"TRAVERSAL_PIPES_DRAIN_GRACE": "0s"},
+			wantErr: "TRAVERSAL_PIPES_DRAIN_GRACE: must be positive"},
+		{name: "negative drain grace", spiffeID: orgScoped,
+			env:     map[string]string{"TRAVERSAL_PIPES_DRAIN_GRACE": "-5s"},
+			wantErr: "TRAVERSAL_PIPES_DRAIN_GRACE: must be a duration such as 15m"},
+		{name: "bad drain grace", spiffeID: orgScoped,
+			env:     map[string]string{"TRAVERSAL_PIPES_DRAIN_GRACE": "soon"},
+			wantErr: `TRAVERSAL_PIPES_DRAIN_GRACE: must be a duration such as 15m, got "soon"`},
 		{name: "bad forbidden CIDR", spiffeID: orgScoped,
 			env:     map[string]string{"TRAVERSAL_PIPES_FORBIDDEN_CIDRS": "10.9.0.0/16,10.9.0.1"},
 			wantErr: `TRAVERSAL_PIPES_FORBIDDEN_CIDRS: "10.9.0.1" is not a CIDR`},

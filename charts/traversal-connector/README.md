@@ -59,6 +59,42 @@ release namespace containing the key `redaction-rules.toml`.
 See the [connector redaction documentation](../../README.md#redaction) for both
 TOML formats, validation, and switching sources.
 
+## Disruption and draining
+
+A node autoscaler such as Karpenter consolidates nodes, and a node drain
+evicts pods: voluntary disruptions that can take several replicas at once. A
+stopping connector refuses new pipes, then lets open ones finish for
+`pipes.drainGrace` (default `20s`) before it ends them.
+
+- `podDisruptionBudget` keeps voluntary evictions to one replica at a time by
+  default (`maxUnavailable: 1`), so the others keep serving while one drains.
+  Set `minAvailable` instead, with `maxUnavailable` set to `null`; setting both
+  fails at render. `podDisruptionBudget.enabled: false` renders none.
+- `pipes.drainGrace` (`TRAVERSAL_PIPES_DRAIN_GRACE`) is how long open pipes get.
+  Size it to the longest request you expect. It takes whole seconds or minutes,
+  such as `45s` or `2m`.
+- `terminationGracePeriodSeconds` (default `40`) must be at least
+  `pipes.drainGrace` plus 15 seconds, for the HTTP shutdown and telemetry
+  flush that follow the drain. The chart fails to render otherwise, naming both
+  values. For example, `pipes.drainGrace: 2m` needs `terminationGracePeriodSeconds: 135`
+  or more.
+- `topologySpreadConstraints` is passed to the pod as given. Spreading replicas
+  across nodes limits how many of them one node removal takes at once.
+
+```yaml
+pipes:
+  drainGrace: 2m
+terminationGracePeriodSeconds: 135
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: traversal-connector-charts
+        app.kubernetes.io/instance: my-release
+```
+
 ## TLS failures after restarting a connector
 
 An existing tunnel can survive while new connections fail certificate

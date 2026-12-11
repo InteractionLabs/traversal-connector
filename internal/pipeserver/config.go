@@ -74,6 +74,7 @@ func New(cfg *config.Config, r *redact.Redactor, ready http.Handler) (*Tunnels, 
 		Server:      server,
 		Roots:       trust.Roots,
 		Kids:        trust.Kids,
+		DrainGrace:  e.Duration("TRAVERSAL_PIPES_DRAIN_GRACE", defaultDrainGrace),
 	}
 	server.Tunnels = t.Count
 	if t.TLS, t.Addr, err = tunnelTLS(cfg); err != nil {
@@ -98,6 +99,10 @@ func New(cfg *config.Config, r *redact.Redactor, ready http.Handler) (*Tunnels, 
 		if t.Proxy, err = tunnelProxy(*cfg.EgressProxyURL); err != nil {
 			return nil, err
 		}
+	}
+	if t.DrainGrace == 0 && e.Err() == nil {
+		// A zero grace would end every open pipe at once; unset is the default.
+		return nil, errors.New("TRAVERSAL_PIPES_DRAIN_GRACE: must be positive, got 0")
 	}
 	return t, e.Err()
 }

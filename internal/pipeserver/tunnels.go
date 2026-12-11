@@ -1,6 +1,7 @@
 package pipeserver
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -34,6 +35,9 @@ type Tunnels struct {
 	// reported in the preface: each root's rawpipe.RootFingerprint, and the
 	// pinned keys' IDs.
 	Roots, Kids []string
+	// DrainGrace is how long a stopping connector lets open pipes finish
+	// (TRAVERSAL_PIPES_DRAIN_GRACE); zero means defaultDrainGrace.
+	DrainGrace time.Duration
 
 	up       atomic.Int64
 	everUp   atomic.Bool // a tunnel has been up since start
@@ -41,11 +45,13 @@ type Tunnels struct {
 }
 
 const (
-	// drainGrace is how long a stopping connector lets open pipes finish. With
-	// the probe server's shutdown after it (up to 5 s) and the telemetry
-	// exporters' shared 5 s flush, a stop takes at most about 30 s: under the
-	// chart's 40 s terminationGracePeriodSeconds.
-	drainGrace = 20 * time.Second
+	// defaultDrainGrace is Tunnels.DrainGrace when it is not set. The drain
+	// is followed by the probe server's shutdown (up to 5 s) and the
+	// telemetry exporters' shared 5 s flush, so a stop takes at most the
+	// grace plus about 10 s. The pod's terminationGracePeriodSeconds must
+	// cover that: the chart's 40 s covers the default, and its render fails
+	// for a TRAVERSAL_PIPES_DRAIN_GRACE that needs more.
+	defaultDrainGrace = 20 * time.Second
 	// dialTimeout bounds a tunnel's dial and TLS handshake.
 	dialTimeout = 15 * time.Second
 	// stableAfter is how long a tunnel must last for the redial backoff to
@@ -54,7 +60,7 @@ const (
 )
 
 // Start holds the tunnels until ctx is done, then drains: no more redials,
-// new pipes refused with connector_draining, open ones given drainGrace. The
+// new pipes refused with connector_draining, open ones given DrainGrace. The
 // returned channel closes once the tunnels are closed.
 func (t *Tunnels) Start(ctx context.Context) <-chan struct{} {
 	// The tunnels outlive ctx so pipes already on their way are refused
@@ -68,7 +74,7 @@ func (t *Tunnels) Start(ctx context.Context) <-chan struct{} {
 		defer close(done)
 		<-ctx.Done()
 		t.stopping.Store(true)
-		grace, cancel := context.WithTimeout(tunnelCtx, drainGrace)
+		grace, cancel := context.WithTimeout(tunnelCtx, cmp.Or(t.DrainGrace, defaultDrainGrace))
 		t.Server.Drain(grace)
 		cancel()
 		closeTunnels()

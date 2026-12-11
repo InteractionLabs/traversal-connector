@@ -367,6 +367,7 @@ addresses, and any CIDR you add. Private ranges are allowed.
 | `TRAVERSAL_PIPES_MAX` | `200` | Pipes open at once. |
 | `TRAVERSAL_PIPES_MAX_LIFETIME` | `4h` | A pipe this old is closed; the proxy opens another. |
 | `TRAVERSAL_PIPES_IDLE_TIMEOUT` | `15m` | A pipe that carries no request for this long is closed. |
+| `TRAVERSAL_PIPES_DRAIN_GRACE` | `20s` | How long a stopping connector lets open pipes finish before it ends them. Must be positive. The connector needs up to 10 s more to stop, so give the pod a termination grace period at least 15 s longer. |
 | `TRAVERSAL_PIPES_MAX_STREAMS` | `100` | Concurrent requests in one HTTP/2 pipe. |
 | `TRAVERSAL_PIPES_STREAM_WINDOW_KB` / `TRAVERSAL_PIPES_CONNECTION_WINDOW_KB` | `256` / `1024` | HTTP/2 flow-control windows per request and per pipe. |
 | `TRAVERSAL_PIPES_EGRESS_PROXY` | (none) | `http://` forward proxy every request reaches its destination through (CONNECT). |
