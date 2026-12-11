@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 )
 
 type tunnels struct {
@@ -37,7 +37,7 @@ func TestReadiness(t *testing.T) {
 			`{"active_tunnels":0,"reason":"no tunnel","status":"not ready"}`},
 	} {
 		w := httptest.NewRecorder()
-		NewRouter(config.Config{}, c.tunnels).
+		NewRouter(settings.Static{}, c.tunnels).
 			ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 		if w.Code != c.want || strings.TrimSpace(w.Body.String()) != c.body {
 			t.Errorf("%+v: %d %s", c.tunnels, w.Code, w.Body)
