@@ -26,20 +26,29 @@
 {{- include "traversal-connector.validateCapabilityTrust" . -}}
 {{- /* A drain longer than the pod's grace is cut off by SIGKILL mid-drain. The
        connector's stop is the drain, up to 5 s of HTTP shutdown and 5 s for
-       telemetry to flush, so the grace needs 15 s beyond the drain. Unset, the
-       connector drains for its 20 s default, which is checked the same way. */}}
+       telemetry to flush, plus 5 s of margin, so the grace is 15 s beyond the
+       drain. Unset, terminationGracePeriodSeconds is derived that way; an
+       explicit value may only give more room. The drain is not passed to the
+       connector when pipes.drainGrace is unset, so the connector's own default
+       applies: "30s" below must match defaultDrainGrace in the connector. */}}
 {{- $drainGrace := (.Values.pipes | default dict).drainGrace | default "" | toString -}}
 {{- if and $drainGrace (not (regexMatch `^[1-9][0-9]*[sm]$` $drainGrace)) -}}
 {{- fail (printf "pipes.drainGrace must be a whole number of seconds or minutes, such as 45s or 2m (got %q)." $drainGrace) -}}
 {{- end -}}
-{{- $effectiveDrainGrace := $drainGrace | default "20s" -}}
+{{- $effectiveDrainGrace := $drainGrace | default "30s" -}}
 {{- $drainSeconds := regexFind `^[0-9]+` $effectiveDrainGrace | atoi -}}
 {{- if hasSuffix "m" $effectiveDrainGrace -}}
 {{- $drainSeconds = mul $drainSeconds 60 -}}
 {{- end -}}
-{{- if lt (int .Values.terminationGracePeriodSeconds) (add $drainSeconds 15) -}}
-{{- $drainLabel := ternary (printf "pipes.drainGrace (%s)" $drainGrace) "the default pipe drain grace (20s)" (ne $drainGrace "") -}}
-{{- fail (printf "terminationGracePeriodSeconds (%d) must be at least %s plus 15 seconds, so the pod is not killed mid-drain." (int .Values.terminationGracePeriodSeconds) $drainLabel) -}}
+{{- $minGrace := add $drainSeconds 15 | int -}}
+{{- $grace := $minGrace -}}
+{{- $explicitGrace := ternary "" (toString .Values.terminationGracePeriodSeconds) (kindIs "invalid" .Values.terminationGracePeriodSeconds) -}}
+{{- if $explicitGrace -}}
+{{- if lt (int $explicitGrace) $minGrace -}}
+{{- $drainLabel := ternary (printf "pipes.drainGrace (%s)" $drainGrace) "the default pipe drain grace (30s)" (ne $drainGrace "") -}}
+{{- fail (printf "terminationGracePeriodSeconds (%d) must be at least %s plus 15 seconds, so the pod is not killed mid-drain. Leave it unset to derive it." (int $explicitGrace) $drainLabel) -}}
+{{- end -}}
+{{- $grace = int $explicitGrace -}}
 {{- end -}}
 {{- if and .Values.upstreamTLS.caFile $hasUpstreamTLS }}
 {{- fail "upstreamTLS.caFile cannot be combined with upstreamTLS.caPEM or upstreamTLS.existingSecret; set only one CA source." }}
@@ -164,7 +173,7 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "traversal-connector.serviceAccountName" . }}
-      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      terminationGracePeriodSeconds: {{ $grace }}
       {{- with .Values.image.pullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

@@ -64,7 +64,9 @@ TOML formats, validation, and switching sources.
 A node autoscaler consolidates or replaces nodes, and a node drain
 evicts pods: voluntary disruptions that can take several replicas at once. A
 stopping connector refuses new pipes, then lets open ones finish for
-`pipes.drainGrace` (default `20s`) before it ends them.
+`pipes.drainGrace` (default `30s`) before it ends them. The drain is
+request-aware: an idle connector exits at once, so a longer grace only matters
+while requests are in flight.
 
 - `podDisruptionBudget` allows up to a quarter of the replicas to be
   voluntarily evicted at once by default (`maxUnavailable: "25%"`), so the
@@ -81,18 +83,17 @@ stopping connector refuses new pipes, then lets open ones finish for
 - `pipes.drainGrace` (`TRAVERSAL_PIPES_DRAIN_GRACE`) is how long open pipes get.
   Size it to the longest request you expect. It takes whole seconds or minutes,
   such as `45s` or `2m`.
-- `terminationGracePeriodSeconds` (default `40`) must be at least
-  `pipes.drainGrace` plus 15 seconds, for the HTTP shutdown and telemetry
-  flush that follow the drain. The chart fails to render otherwise, naming both
-  values. For example, `pipes.drainGrace: 2m` needs `terminationGracePeriodSeconds: 135`
-  or more.
+- `terminationGracePeriodSeconds` is derived: the drain plus 15 seconds, for the
+  HTTP shutdown, telemetry flush, and margin that follow it. The default is
+  `45`, and `pipes.drainGrace: 2m` gives `135`, so the two cannot conflict. Set
+  it explicitly only to give more room; the chart fails to render if the value
+  is below the drain plus 15 seconds.
 - `topologySpreadConstraints` is passed to the pod as given. Spreading replicas
   across nodes limits how many of them one node removal takes at once.
 
 ```yaml
 pipes:
   drainGrace: 2m
-terminationGracePeriodSeconds: 135
 topologySpreadConstraints:
   - maxSkew: 1
     topologyKey: kubernetes.io/hostname

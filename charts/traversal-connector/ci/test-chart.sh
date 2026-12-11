@@ -466,34 +466,38 @@ for scenario in direct sidecar disabled; do
 done
 assert_contains "$tmp_dir/sidecar.yaml" 'mountPath: /var/lib/telemetry-sidecar'
 
-# The pod's grace covers the connector's stop: up to 5 s of HTTP shutdown, the
-# pipe drain (20 s by default), and 5 s of exporter shutdown.
-assert_contains "$tmp_dir/direct.yaml" $'      terminationGracePeriodSeconds: 40\n'
+# The pod's grace is derived from the drain: the drain (30 s by default), plus
+# up to 5 s of HTTP shutdown, 5 s of exporter shutdown, and 5 s of margin. The
+# drain env var is passed only when pipes.drainGrace is set.
+assert_contains "$tmp_dir/direct.yaml" $'      terminationGracePeriodSeconds: 45\n'
+assert_not_contains "$tmp_dir/direct.yaml" 'TRAVERSAL_PIPES_DRAIN_GRACE'
+
+# An explicit value may give more room, but not less than the drain plus 15 s.
 render grace "$fixtures/direct-export-values.yaml" --set terminationGracePeriodSeconds=90
 assert_contains "$tmp_dir/grace.yaml" $'      terminationGracePeriodSeconds: 90\n'
-
-# Unset, the connector still drains for its 20 s default, so the pod's grace
-# needs 35 s; the env var stays unset.
-assert_render_fails default-drain-grace-34 'terminationGracePeriodSeconds (34) must be at least the default pipe drain grace (20s) plus 15 seconds' \
-  -f "$fixtures/direct-export-values.yaml" --set terminationGracePeriodSeconds=34
-assert_render_fails default-drain-grace-10 'must be at least the default pipe drain grace (20s)' \
+assert_not_contains "$tmp_dir/grace.yaml" 'TRAVERSAL_PIPES_DRAIN_GRACE'
+render default-drain-grace-45 "$fixtures/direct-export-values.yaml" --set terminationGracePeriodSeconds=45
+assert_contains "$tmp_dir/default-drain-grace-45.yaml" $'      terminationGracePeriodSeconds: 45\n'
+assert_render_fails default-drain-grace-44 'terminationGracePeriodSeconds (44) must be at least the default pipe drain grace (30s) plus 15 seconds' \
+  -f "$fixtures/direct-export-values.yaml" --set terminationGracePeriodSeconds=44
+assert_render_fails default-drain-grace-10 'must be at least the default pipe drain grace (30s)' \
   -f "$fixtures/direct-export-values.yaml" --set terminationGracePeriodSeconds=10
-render default-drain-grace-35 "$fixtures/direct-export-values.yaml" --set terminationGracePeriodSeconds=35
-assert_contains "$tmp_dir/default-drain-grace-35.yaml" $'      terminationGracePeriodSeconds: 35\n'
-assert_not_contains "$tmp_dir/default-drain-grace-35.yaml" 'TRAVERSAL_PIPES_DRAIN_GRACE'
 
-# A longer drain renders its setting, and needs a pod grace 15 s beyond it.
-assert_not_contains "$tmp_dir/direct.yaml" 'TRAVERSAL_PIPES_DRAIN_GRACE'
-render drain-grace "$fixtures/direct-export-values.yaml" \
-  --set-string pipes.drainGrace=45s --set terminationGracePeriodSeconds=60
+# A set drain renders its setting and derives the pod's grace from it.
+render drain-grace "$fixtures/direct-export-values.yaml" --set-string pipes.drainGrace=45s
 assert_contains "$tmp_dir/drain-grace.yaml" $'            - name: TRAVERSAL_PIPES_DRAIN_GRACE\n              value: "45s"\n'
-render drain-grace-minutes "$fixtures/direct-export-values.yaml" \
-  --set-string pipes.drainGrace=2m --set terminationGracePeriodSeconds=135
+assert_contains "$tmp_dir/drain-grace.yaml" $'      terminationGracePeriodSeconds: 60\n'
+render drain-grace-minutes "$fixtures/direct-export-values.yaml" --set-string pipes.drainGrace=2m
 assert_contains "$tmp_dir/drain-grace-minutes.yaml" $'              value: "2m"\n'
+assert_contains "$tmp_dir/drain-grace-minutes.yaml" $'      terminationGracePeriodSeconds: 135\n'
+render drain-grace-explicit-more "$fixtures/direct-export-values.yaml" \
+  --set-string pipes.drainGrace=2m --set terminationGracePeriodSeconds=200
+assert_contains "$tmp_dir/drain-grace-explicit-more.yaml" $'      terminationGracePeriodSeconds: 200\n'
 assert_render_fails drain-grace-too-long 'terminationGracePeriodSeconds (40) must be at least pipes.drainGrace (30s) plus 15 seconds' \
-  -f "$fixtures/direct-export-values.yaml" --set-string pipes.drainGrace=30s
+  -f "$fixtures/direct-export-values.yaml" --set-string pipes.drainGrace=30s --set terminationGracePeriodSeconds=40
 assert_render_fails drain-grace-minutes-too-long 'terminationGracePeriodSeconds (100) must be at least pipes.drainGrace (2m) plus 15 seconds' \
   -f "$fixtures/direct-export-values.yaml" --set-string pipes.drainGrace=2m --set terminationGracePeriodSeconds=100
+
 for bad in 1h30m 1.5s 500ms 0s soon -5s; do
   assert_render_fails "drain-grace-bad-${bad//[^a-z0-9]/x}" 'pipes.drainGrace must be a whole number of seconds or minutes' \
     -f "$fixtures/direct-export-values.yaml" --set-string pipes.drainGrace="$bad" --set terminationGracePeriodSeconds=600
