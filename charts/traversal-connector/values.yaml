@@ -264,10 +264,30 @@ probes:
     periodSeconds: 10
 
 # ─── Pod / scheduling ────────────────────────────────────────────────────────
-# A stopping connector takes at most about 30 s: up to 20 s for open pipes to
-# finish, up to 5 s of HTTP shutdown, and 5 s for telemetry to flush. Keep this
-# above that, or the pod is killed mid-drain.
-terminationGracePeriodSeconds: 40
+# The single setting for how long a stopping connector may take. The chart gives
+# it to the pod and to the connector, which drains for this value minus 15 s: up
+# to 5 s of probe shutdown, 5 s of telemetry flush, and 5 s of margin. The drain
+# is request-aware, so an idle connector exits at once and only requests in
+# flight use the time. The default 45 gives a 30 s drain; raise it for longer
+# requests. A whole number of seconds, 16 to 86400.
+terminationGracePeriodSeconds: 45
+
+# Limits voluntary evictions (node drains, autoscaler consolidation) so the
+# remaining replicas keep serving while others drain. The default "25%" lets up
+# to a quarter of the replicas be evicted at once, so a large install can still
+# drain several at a time. Kubernetes rounds a percentage up (5 replicas allow
+# 2, 3 allow 1, 1 allows 1), so at least one replica can always be evicted.
+# Set either maxUnavailable or minAvailable, not both. An integer or a
+# percentage, such as 1 or "25%". Use 1 to evict one replica at a time.
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: "25%"
+  minAvailable: ""
+  # IfHealthyBudget, AlwaysAllow, or "" to omit the field. AlwaysAllow lets a
+  # drain evict unready pods at any time, so it can replace a stuck node; the
+  # budget still protects ready ones. Needs Kubernetes 1.27 or later; the chart
+  # omits the field on older clusters.
+  unhealthyPodEvictionPolicy: AlwaysAllow
 
 podSecurityContext:
   fsGroup: 65532
@@ -298,3 +318,7 @@ podLabels: {}
 nodeSelector: {}
 tolerations: []
 affinity: {}
+# Spreading replicas across nodes limits how many of them one node removal
+# takes at once. Rendered as given; the connector's pod labels are
+# app.kubernetes.io/name and app.kubernetes.io/instance.
+topologySpreadConstraints: []

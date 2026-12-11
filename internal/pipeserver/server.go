@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/InteractionLabs/traversal-connector/connector-lib/capability"
@@ -86,6 +87,107 @@ type Server struct {
 	metrics     *metrics
 
 	pipes drain.Tracker
+	// requests counts the requests being forwarded now, on all pipes: what a
+	// drain that runs out of grace cuts.
+	requests atomic.Int64
+
+	// mu guards live and drainCtx.
+	mu sync.Mutex
+	// live is the pipes whose HTTP server is running.
+	live map[*pipeServer]struct{}
+	// drainCtx is Drain's context once it has begun, else nil.
+	drainCtx context.Context
+}
+
+// pipeServer is one pipe's inner HTTP server, which Drain shuts down.
+type pipeServer struct {
+	srv *http.Server
+	// serving is set, under Server.mu, once srv has been handed its
+	// connection.
+	serving bool
+	// Shutdown runs at most twice, at stage 0 and stage 1: begun[i] is set
+	// before it starts and done[i] closes when it returns.
+	begun [2]atomic.Bool
+	done  [2]chan struct{}
+}
+
+// Shutdown stages. net/http tracks a connection just after it hands it to
+// ConnContext, so a Shutdown that starts at stageOpen can race ahead of it,
+// find nothing to send a GOAWAY on, and return. The pipe's first request is
+// then certain to be tracked, and stageRequest repeats the Shutdown.
+const (
+	stageOpen = iota
+	stageRequest
+)
+
+// shutdown starts srv's graceful shutdown at stage, once: GOAWAY on HTTP/2
+// and Connection: close on HTTP/1.1, so the Integration Proxy opens its next
+// request on a new pipe (which a draining connector refuses as
+// connector_draining, so it tries another replica). Idle connections close
+// at once, and busy ones when their requests finish or ctx is done.
+func (p *pipeServer) shutdown(ctx context.Context, stage int) {
+	if !p.begun[stage].CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer close(p.done[stage])
+		_ = p.srv.Shutdown(ctx)
+	}()
+}
+
+// wait returns once every shutdown that has begun is done. httpserve.ServeConn
+// returns when Shutdown has closed its listener and its handlers have
+// returned, which can be before the last response is flushed or the
+// connection is closed. Waiting here keeps the pipe open until Shutdown has
+// seen its connection idle, so a response is never cut by the pipe's end.
+func (p *pipeServer) wait() {
+	for i := range p.begun {
+		if p.begun[i].Load() {
+			<-p.done[i]
+		}
+	}
+}
+
+func (s *Server) track(srv *http.Server) *pipeServer {
+	p := &pipeServer{srv: srv, done: [2]chan struct{}{make(chan struct{}), make(chan struct{})}}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.live == nil {
+		s.live = make(map[*pipeServer]struct{})
+	}
+	s.live[p] = struct{}{}
+	return p
+}
+
+func (s *Server) untrack(p *pipeServer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.live, p)
+}
+
+// accepted runs when p's server has been handed its connection. Either Drain
+// sees p serving and shuts it down, or p sees the drain here and shuts itself
+// down: a pipe that registers after Drain began is shut down at once. A server
+// shut down before it has its connection would never serve it.
+func (s *Server) accepted(p *pipeServer) {
+	s.mu.Lock()
+	p.serving = true
+	ctx := s.drainCtx
+	s.mu.Unlock()
+	if ctx != nil {
+		p.shutdown(ctx, stageOpen)
+	}
+}
+
+// requested runs as p's handler starts a request: the repeat of a shutdown
+// that may have come before net/http tracked the connection.
+func (s *Server) requested(p *pipeServer) {
+	s.mu.Lock()
+	ctx := s.drainCtx
+	s.mu.Unlock()
+	if ctx != nil {
+		p.shutdown(ctx, stageRequest)
+	}
 }
 
 // ServeConn serves pipes on one tunnel until it closes. drained runs once if
@@ -110,15 +212,48 @@ func (s *Server) ServeConn(nc net.Conn, drained func()) {
 	}, struct{ net.Conn }{nc})
 }
 
-// Drain refuses new pipes with connector_draining and waits, until ctx is
-// done, for open ones to finish. It is not a GOAWAY (http.Server.Shutdown):
-// tunnels stay up so a pipe already on its way gets a connector_draining
-// refusal, a reason, rather than a reset.
+// Drain refuses new pipes with connector_draining, shuts down each open
+// pipe's HTTP server, and waits until ctx is done for the requests in flight
+// to finish. A pipe is pooled and idle for most of its life, so it is the
+// requests, not the pipes, that Drain waits for: an idle pipe closes at once,
+// a busy one when its last request is done, and an idle connector returns
+// immediately. Its clients get a GOAWAY, so they send nothing more on the
+// pipe. A request still running when ctx is done is cut with its pipe.
+//
+// Tunnels stay up, so a pipe already on its way gets a connector_draining
+// refusal, a reason, rather than a reset. An upgraded or hijacked connection
+// (a WebSocket) is not waited for by Shutdown: it runs until ctx is done.
 func (s *Server) Drain(ctx context.Context) {
+	start := time.Now()
 	s.pipes.Drain()
-	if err := s.pipes.Wait(ctx); err != nil {
-		slog.Warn("drain timed out; ending open pipes", "error", err)
+	s.mu.Lock()
+	s.drainCtx = ctx
+	var open []*pipeServer
+	for p := range s.live {
+		if p.serving {
+			open = append(open, p)
+		}
 	}
+	s.mu.Unlock()
+	for _, p := range open {
+		p.shutdown(ctx, stageOpen)
+	}
+	if err := s.pipes.Wait(ctx); err != nil {
+		requests := s.requests.Load()
+		s.metrics.drained(time.Since(start), true, requests)
+		slog.Warn("drain timed out; ending open pipes", "error", err,
+			"pipes", s.pipes.InFlight(), "requests", requests)
+		// Shutdown leaves its connections open when ctx is done: end them.
+		s.mu.Lock()
+		for p := range s.live {
+			_ = p.srv.Close()
+		}
+		s.mu.Unlock()
+		return
+	}
+	elapsed := time.Since(start)
+	s.metrics.drained(elapsed, false, 0)
+	slog.Info("drain complete", "elapsed", elapsed)
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
@@ -206,8 +341,12 @@ func (s *Server) servePipe(ctx context.Context, conn net.Conn, target *url.URL,
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetHTTP2(true)
-	_ = httpserve.ServeConn(&http.Server{
+	var pipe *pipeServer // set before the server runs
+	srv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s.requests.Add(1)
+			defer s.requests.Add(-1)
+			s.requested(pipe)
 			s.forward(w, r, target)
 		}),
 		Protocols: protocols,
@@ -219,7 +358,15 @@ func (s *Server) servePipe(ctx context.Context, conn net.Conn, target *url.URL,
 		ReadHeaderTimeout: handshakeTimeout,
 		IdleTimeout:       s.PipeLimits.IdleTimeout,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
-	}, tc)
+		ConnContext: func(ctx context.Context, _ net.Conn) context.Context {
+			s.accepted(pipe)
+			return ctx
+		},
+	}
+	pipe = s.track(srv)
+	defer s.untrack(pipe)
+	_ = httpserve.ServeConn(srv, tc)
+	pipe.wait()
 	proto := tc.ConnectionState().NegotiatedProtocol
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return proto, halfconn.Limit

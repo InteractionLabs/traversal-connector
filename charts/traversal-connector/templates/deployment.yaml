@@ -24,6 +24,23 @@
 {{- $otlp := dict -}}
 {{- include "traversal-connector.validateConnectTo" (dict "name" "controllerConnectTo" "address" .Values.controllerConnectTo) -}}
 {{- include "traversal-connector.validateCapabilityTrust" . -}}
+{{- /* terminationGracePeriodSeconds is the single setting for how long a
+       stopping connector may take. The connector drains for this minus 15 s (up
+       to 5 s of HTTP shutdown, 5 s for telemetry to flush, and 5 s of margin),
+       so it is never killed mid-drain. A native telemetry sidecar stops after
+       the connector, within the margin. It is computed once, for both the pod
+       spec and the env var, so they cannot diverge. */}}
+{{- $graceText := toString .Values.terminationGracePeriodSeconds -}}
+{{- if not (regexMatch `^[0-9]+$` $graceText) -}}
+{{- fail (printf "terminationGracePeriodSeconds must be a whole number of seconds, 16 to 86400 (got %q)." $graceText) -}}
+{{- end -}}
+{{- $grace := int $graceText -}}
+{{- if gt $grace 86400 -}}
+{{- fail (printf "terminationGracePeriodSeconds must be at most 86400 (got %d): the connector rejects a longer grace period." $grace) -}}
+{{- end -}}
+{{- if lt $grace 16 -}}
+{{- fail (printf "terminationGracePeriodSeconds must be at least 16 (got %d): the connector keeps 15 seconds of it for shutdown and drains for the rest." $grace) -}}
+{{- end -}}
 {{- if and .Values.upstreamTLS.caFile $hasUpstreamTLS }}
 {{- fail "upstreamTLS.caFile cannot be combined with upstreamTLS.caPEM or upstreamTLS.existingSecret; set only one CA source." }}
 {{- end }}
@@ -147,7 +164,7 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "traversal-connector.serviceAccountName" . }}
-      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      terminationGracePeriodSeconds: {{ $grace }}
       {{- with .Values.image.pullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -216,6 +233,10 @@ spec:
                   resource: limits.memory
                   divisor: "1"
             {{- end }}
+            {{- /* The downward API cannot expose spec.terminationGracePeriodSeconds,
+                   so the chart passes it. The connector drains for this minus 15 s. */}}
+            - name: TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS
+              value: {{ $grace | toString | quote }}
             {{- with .Values.redaction.maxConcurrent }}
             - name: TRAVERSAL_REDACTION_MAX_CONCURRENT
               value: {{ . | toString | quote }}
@@ -352,7 +373,18 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
         {{- if $sidecarEnabled }}
+        {{- /* On Kubernetes 1.29+ this is a native sidecar: it gets SIGTERM only
+               after the connector exits, so telemetry from the drain still has a
+               receiver. A regular container stops when the drain starts. Pod spec
+               keys are unordered, so the item can open initContainers here. */}}
+        {{- $nativeSidecar := semverCompare ">=1.29-0" .Capabilities.KubeVersion.Version }}
+        {{- if $nativeSidecar }}
+      initContainers:
+        {{- end }}
         - name: telemetry-sidecar
+          {{- if $nativeSidecar }}
+          restartPolicy: Always
+          {{- end }}
           image: "{{ $sidecar.image.repository }}:{{ $sidecar.image.tag }}"
           imagePullPolicy: {{ $sidecar.image.pullPolicy }}
           args:
@@ -536,5 +568,9 @@ spec:
       {{- end }}
       {{- with .Values.affinity }}
       affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
         {{- toYaml . | nindent 8 }}
       {{- end }}

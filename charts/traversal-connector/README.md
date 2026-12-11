@@ -59,6 +59,51 @@ release namespace containing the key `redaction-rules.toml`.
 See the [connector redaction documentation](../../README.md#redaction) for both
 TOML formats, validation, and switching sources.
 
+## Disruption and draining
+
+A node autoscaler consolidates or replaces nodes, and a node drain
+evicts pods: voluntary disruptions that can take several replicas at once. A
+stopping connector refuses new pipes, then lets open ones finish for
+a drain period before it ends them. The drain is request-aware: an idle
+connector exits at once, so the time only matters while requests are in flight.
+
+- `podDisruptionBudget` allows up to a quarter of the replicas to be
+  voluntarily evicted at once by default (`maxUnavailable: "25%"`), so the
+  others keep serving while they drain. Kubernetes rounds the percentage up, so
+  at least one replica can always be evicted: 5 replicas allow 2, 3 allow 1, and
+  1 allows 1. A budget that scales with the replica count keeps node rotations
+  moving on a large install. Set `maxUnavailable: 1` to evict one replica at a
+  time. Set `minAvailable` instead, with `maxUnavailable` set to `null`; setting both
+  fails at render. `podDisruptionBudget.enabled: false` renders none.
+  `podDisruptionBudget.unhealthyPodEvictionPolicy` defaults to `AlwaysAllow`, so
+  a drain can always evict unready pods and replace a stuck node while the budget
+  still protects ready ones; `IfHealthyBudget` restores the Kubernetes default,
+  `""` omits the field, and clusters older than 1.27 never get it.
+- `terminationGracePeriodSeconds` (default `45`) is the single setting for how
+  long a stopping connector may take. The chart gives it to the pod and to the
+  connector, which drains for this value minus 15 seconds (the rest covers probe
+  shutdown, telemetry flush, and margin), so the default is a 30 second drain.
+  Size it to the longest request you expect. It must be a whole number of
+  seconds, 16 to 86400; the chart fails to render otherwise.
+- On Kubernetes 1.29 and later, the telemetry sidecar runs as a native sidecar
+  and stops only after the connector exits, so telemetry from the drain still
+  reaches Traversal. On older clusters it is a regular container and stops when
+  the drain starts.
+- `topologySpreadConstraints` is passed to the pod as given. Spreading replicas
+  across nodes limits how many of them one node removal takes at once.
+
+```yaml
+terminationGracePeriodSeconds: 135 # a 2 minute drain
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: traversal-connector-charts
+        app.kubernetes.io/instance: my-release
+```
+
 ## TLS failures after restarting a connector
 
 An existing tunnel can survive while new connections fail certificate

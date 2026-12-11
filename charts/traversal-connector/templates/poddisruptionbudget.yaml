@@ -1,0 +1,35 @@
+{{- if .Values.podDisruptionBudget.enabled -}}
+{{- $pdb := .Values.podDisruptionBudget -}}
+{{- $maxUnavailable := ternary "" (toString $pdb.maxUnavailable) (kindIs "invalid" $pdb.maxUnavailable) -}}
+{{- $minAvailable := ternary "" (toString $pdb.minAvailable) (kindIs "invalid" $pdb.minAvailable) -}}
+{{- if and $maxUnavailable $minAvailable -}}
+{{- fail "podDisruptionBudget.maxUnavailable and podDisruptionBudget.minAvailable cannot both be set; to use minAvailable, set podDisruptionBudget.maxUnavailable to null or \"\"." -}}
+{{- end -}}
+{{- if not (or $maxUnavailable $minAvailable) -}}
+{{- fail "podDisruptionBudget needs maxUnavailable or minAvailable; set podDisruptionBudget.enabled=false to render none." -}}
+{{- end -}}
+{{- $evictionPolicy := ternary "" (toString $pdb.unhealthyPodEvictionPolicy) (kindIs "invalid" $pdb.unhealthyPodEvictionPolicy) -}}
+{{- if not (has $evictionPolicy (list "" "IfHealthyBudget" "AlwaysAllow")) -}}
+{{- fail (printf "podDisruptionBudget.unhealthyPodEvictionPolicy must be IfHealthyBudget, AlwaysAllow, or \"\" to omit it, not %q." $evictionPolicy) -}}
+{{- end -}}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "traversal-connector.fullname" . }}
+  labels:
+    {{- include "traversal-connector.labels" . | nindent 4 }}
+spec:
+  {{- /* An integer, or a percentage string such as "25%". */}}
+  {{- if $minAvailable }}
+  minAvailable: {{ if regexMatch `^[0-9]+$` $minAvailable }}{{ $minAvailable }}{{ else }}{{ $minAvailable | quote }}{{ end }}
+  {{- else }}
+  maxUnavailable: {{ if regexMatch `^[0-9]+$` $maxUnavailable }}{{ $maxUnavailable }}{{ else }}{{ $maxUnavailable | quote }}{{ end }}
+  {{- end }}
+  {{- /* Beta and on by default since Kubernetes 1.27, GA in 1.31. */}}
+  {{- if and $evictionPolicy (semverCompare ">=1.27-0" .Capabilities.KubeVersion.Version) }}
+  unhealthyPodEvictionPolicy: {{ $evictionPolicy }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "traversal-connector.selectorLabels" . | nindent 6 }}
+{{- end -}}

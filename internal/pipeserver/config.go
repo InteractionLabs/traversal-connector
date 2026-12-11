@@ -68,12 +68,17 @@ func New(cfg *config.Config, r *redact.Redactor, ready http.Handler) (*Tunnels, 
 			IdleTimeout:      e.Duration("TRAVERSAL_PIPES_IDLE_TIMEOUT", 15*time.Minute),
 		},
 	}
+	drain, drainSource, err := resolveDrainGrace()
+	if err != nil {
+		return nil, err
+	}
 	t := &Tunnels{
 		ConnectorID: cfg.ConnectorID,
 		Count:       e.Int("TRAVERSAL_TUNNELS_COUNT", 2, 8),
 		Server:      server,
 		Roots:       trust.Roots,
 		Kids:        trust.Kids,
+		DrainGrace:  drain,
 	}
 	server.Tunnels = t.Count
 	if t.TLS, t.Addr, err = tunnelTLS(cfg); err != nil {
@@ -99,7 +104,56 @@ func New(cfg *config.Config, r *redact.Redactor, ready http.Handler) (*Tunnels, 
 			return nil, err
 		}
 	}
-	return t, e.Err()
+	if err := e.Err(); err != nil {
+		return nil, err
+	}
+	slog.Info("drain grace", "grace", t.DrainGrace, "source", drainSource)
+	return t, nil
+}
+
+// resolveDrainGrace is how long a stopping connector waits for requests in
+// flight, and where that came from (termination_grace, drain_grace or
+// default). The pod's termination grace
+// (TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS) decides: the drain is that
+// less stopOverhead, so the kubelet never kills the pod mid-request. An
+// explicit TRAVERSAL_PIPES_DRAIN_GRACE can only shorten it.
+func resolveDrainGrace() (time.Duration, string, error) {
+	const (
+		podGraceKey   = "TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS"
+		drainGraceKey = "TRAVERSAL_PIPES_DRAIN_GRACE"
+	)
+	var e env.Reader
+	explicit := e.Duration(drainGraceKey, 0)
+	hasExplicit := os.Getenv(drainGraceKey) != ""
+	podGrace := e.Int(podGraceKey, 0, 86400)
+	hasPodGrace := os.Getenv(podGraceKey) != ""
+	if err := e.Err(); err != nil {
+		return 0, "", err
+	}
+	if hasExplicit && explicit == 0 {
+		// A zero grace would end every open pipe at once; unset is the default.
+		return 0, "", errors.New(drainGraceKey + ": must be positive, got 0")
+	}
+	if !hasPodGrace {
+		if hasExplicit {
+			return explicit, "drain_grace", nil
+		}
+		return defaultDrainGrace, "default", nil
+	}
+	derived := time.Duration(podGrace)*time.Second - stopOverhead
+	if derived < time.Second {
+		return 0, "", fmt.Errorf("%s: must be at least %d (the drain needs %s to stop), got %d",
+			podGraceKey, int((stopOverhead+time.Second)/time.Second), stopOverhead, podGrace)
+	}
+	switch {
+	case !hasExplicit:
+		return derived, "termination_grace", nil
+	case explicit <= derived:
+		return explicit, "drain_grace", nil
+	}
+	slog.Warn(drainGraceKey+" is longer than the pod's termination grace allows; "+
+		"capped to fit it", "requested", explicit, "capped_to", derived)
+	return derived, "termination_grace", nil
 }
 
 // tunnelProxy parses EGRESS_PROXY_URL, the http:// forward proxy tunnels

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -28,12 +29,15 @@ type metrics struct {
 	pipes     metric.Int64UpDownCounter
 	ends      metric.Int64Counter
 	bytes     metric.Int64Counter
+	// drainTime and requestsCut measure Server.Drain.
+	drainTime   metric.Float64Histogram
+	requestsCut metric.Int64Counter
 }
 
 func newMetrics() (*metrics, error) {
 	meter := otel.Meter(InstrumentationName)
 	var m metrics
-	var errs [6]error
+	var errs [8]error
 	m.tunnelsUp, errs[0] = meter.Int64UpDownCounter(telemetry.MetricRawTunnelsUp,
 		metric.WithDescription("Raw-pipe tunnels to Traversal held now"))
 	m.dials, errs[1] = meter.Int64Counter(telemetry.MetricRawTunnelDialTotal,
@@ -47,6 +51,13 @@ func newMetrics() (*metrics, error) {
 		metric.WithDescription("Raw pipes ended, by outcome"))
 	m.bytes, errs[5] = meter.Int64Counter(telemetry.MetricRawPipeBytes, metric.WithUnit("By"),
 		metric.WithDescription("Raw pipe bytes, by direction"))
+	m.drainTime, errs[6] = meter.Float64Histogram(telemetry.MetricDrainDuration,
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.1, 0.5, 1, 2, 5, 10, 20, 30, 45, 60, 90, 120),
+		metric.WithDescription("Time a stopping connector's drain took, by outcome: "+
+			"complete (every pipe ended within the grace) or timeout (the grace ran out)"))
+	m.requestsCut, errs[7] = meter.Int64Counter(telemetry.MetricDrainRequestsCutTotal,
+		metric.WithDescription("Requests still in flight when the drain's grace ran out"))
 	return &m, errors.Join(errs[:]...)
 }
 
@@ -126,4 +137,18 @@ func (m *metrics) ended(sent, received int64, o halfconn.Outcome) {
 	m.ends.Add(ctx, 1, outcome(string(o)))
 	m.bytes.Add(ctx, sent, metric.WithAttributes(attribute.String("direction", "sent")))
 	m.bytes.Add(ctx, received, metric.WithAttributes(attribute.String("direction", "received")))
+}
+
+// drained records a drain that took d. If timedOut, the grace ran out with
+// cut requests still in flight.
+func (m *metrics) drained(d time.Duration, timedOut bool, cut int64) {
+	ctx := context.Background()
+	o := "complete"
+	if timedOut {
+		o = "timeout"
+	}
+	m.drainTime.Record(ctx, d.Seconds(), outcome(o))
+	if cut > 0 {
+		m.requestsCut.Add(ctx, cut)
+	}
 }

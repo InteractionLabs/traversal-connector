@@ -1,6 +1,7 @@
 package pipeserver
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -34,6 +35,11 @@ type Tunnels struct {
 	// reported in the preface: each root's rawpipe.RootFingerprint, and the
 	// pinned keys' IDs.
 	Roots, Kids []string
+	// DrainGrace is the longest a stopping connector waits for requests in
+	// flight; zero means defaultDrainGrace. New derives it from the pod's
+	// termination grace (TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS less
+	// stopOverhead) or TRAVERSAL_PIPES_DRAIN_GRACE.
+	DrainGrace time.Duration
 
 	up       atomic.Int64
 	everUp   atomic.Bool // a tunnel has been up since start
@@ -41,11 +47,17 @@ type Tunnels struct {
 }
 
 const (
-	// drainGrace is how long a stopping connector lets open pipes finish. With
-	// the probe server's shutdown after it (up to 5 s) and the telemetry
-	// exporters' shared 5 s flush, a stop takes at most about 30 s: under the
-	// chart's 40 s terminationGracePeriodSeconds.
-	drainGrace = 20 * time.Second
+	// defaultDrainGrace is Tunnels.DrainGrace when neither the pod's
+	// termination grace nor TRAVERSAL_PIPES_DRAIN_GRACE sets it. A drain
+	// ends as soon as the requests in flight have finished, so an idle
+	// connector stops at once and the grace only matters while requests are
+	// in flight.
+	defaultDrainGrace = 30 * time.Second
+	// stopOverhead is what a stop needs after the drain: up to 5 s for the
+	// probe server's shutdown, 5 s for the telemetry exporters' flush, and
+	// 5 s of margin. The pod's termination grace less this is the longest
+	// drain that finishes before the kubelet kills the pod.
+	stopOverhead = 15 * time.Second
 	// dialTimeout bounds a tunnel's dial and TLS handshake.
 	dialTimeout = 15 * time.Second
 	// stableAfter is how long a tunnel must last for the redial backoff to
@@ -54,8 +66,10 @@ const (
 )
 
 // Start holds the tunnels until ctx is done, then drains: no more redials,
-// new pipes refused with connector_draining, open ones given drainGrace. The
-// returned channel closes once the tunnels are closed.
+// new pipes refused with connector_draining, open ones told to stop (a
+// GOAWAY) and given up to DrainGrace for their requests in flight. The
+// returned channel closes once the tunnels are closed, as soon as those
+// requests have finished.
 func (t *Tunnels) Start(ctx context.Context) <-chan struct{} {
 	// The tunnels outlive ctx so pipes already on their way are refused
 	// rather than reset.
@@ -68,7 +82,7 @@ func (t *Tunnels) Start(ctx context.Context) <-chan struct{} {
 		defer close(done)
 		<-ctx.Done()
 		t.stopping.Store(true)
-		grace, cancel := context.WithTimeout(tunnelCtx, drainGrace)
+		grace, cancel := context.WithTimeout(tunnelCtx, cmp.Or(t.DrainGrace, defaultDrainGrace))
 		t.Server.Drain(grace)
 		cancel()
 		closeTunnels()

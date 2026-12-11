@@ -60,6 +60,16 @@ var keysPEM = string(capabilitytest.KeysPEM(map[string]*ecdsa.PublicKey{
 	"k1": &capabilitytest.Key("config").PublicKey,
 }))
 
+// wantDrain checks the drain grace New resolved.
+func wantDrain(want time.Duration) func(*Tunnels) string {
+	return func(tunnels *Tunnels) string {
+		if tunnels.DrainGrace != want {
+			return "drain grace " + tunnels.DrainGrace.String() + ", want " + want.String()
+		}
+		return ""
+	}
+}
+
 func TestNew(t *testing.T) {
 	orgScoped := "spiffe://traversal.com/tenant/" + org + "/acme"
 	for _, c := range []struct {
@@ -73,7 +83,7 @@ func TestNew(t *testing.T) {
 		{name: "defaults", spiffeID: orgScoped, check: func(tunnels *Tunnels) string {
 			if tunnels.Count != 2 || tunnels.Addr != "edge.example.com:443" ||
 				tunnels.Server.MaxPipes != 200 || !slices.Equal(tunnels.Kids, []string{"k1"}) ||
-				len(tunnels.Roots) != 0 {
+				len(tunnels.Roots) != 0 || tunnels.DrainGrace != 30*time.Second {
 				return "defaults not applied"
 			}
 			return ""
@@ -86,12 +96,14 @@ func TestNew(t *testing.T) {
 			"TRAVERSAL_PIPES_EGRESS_PROXY": "http://proxy:3128", "TRAVERSAL_PIPES_EGRESS_PROXY_RESOLVES": "true",
 			"TRAVERSAL_PIPES_FORBIDDEN_CIDRS": "10.9.0.0/16, fd00:1::/32",
 			"TRAVERSAL_PIPES_MAX_STREAMS":     "50", "TRAVERSAL_PIPES_STREAM_WINDOW_KB": "64",
+			"TRAVERSAL_PIPES_DRAIN_GRACE": "45s",
 		}, check: func(tunnels *Tunnels) string {
 			s := tunnels.Server
 			switch {
 			case tunnels.Count != 4 || tunnels.Addr != "10.0.0.1:443" || s.MaxPipes != 10 ||
 				s.PipeLimits.IdleTimeout != 0 || s.MaxLifetime != time.Hour ||
-				s.PipeLimits.MaxStreams != 50 || s.PipeLimits.StreamWindow != 64<<10:
+				s.PipeLimits.MaxStreams != 50 || s.PipeLimits.StreamWindow != 64<<10 ||
+				tunnels.DrainGrace != 45*time.Second:
 				return "settings not applied"
 			case forbidden(t, "10.9.1.1") != rawpipe.ForbiddenAddress:
 				return "TRAVERSAL_PIPES_FORBIDDEN_CIDRS not applied"
@@ -131,6 +143,39 @@ func TestNew(t *testing.T) {
 			env:     map[string]string{"TRAVERSAL_CAPABILITY_ROOTS": "roots"},
 			mutate:  func(c *config.Config) { c.TraversalControllerURL = "https://10.0.0.1" },
 			wantErr: "canonical controller host name"},
+		{name: "pod grace 45 drains 30s", spiffeID: orgScoped,
+			env:   map[string]string{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS": "45"},
+			check: wantDrain(30 * time.Second)},
+		{name: "pod grace 135 drains 120s", spiffeID: orgScoped,
+			env:   map[string]string{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS": "135"},
+			check: wantDrain(120 * time.Second)},
+		{name: "pod grace 16 drains 1s", spiffeID: orgScoped,
+			env:   map[string]string{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS": "16"},
+			check: wantDrain(time.Second)},
+		{name: "pod grace 15 is too short", spiffeID: orgScoped,
+			env:     map[string]string{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS": "15"},
+			wantErr: "TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS: must be at least 16"},
+		{name: "pod grace not a number", spiffeID: orgScoped,
+			env:     map[string]string{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS": "abc"},
+			wantErr: `TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS: must be 1 to 86400, got "abc"`},
+		{name: "explicit drain under the pod grace", spiffeID: orgScoped,
+			env:   map[string]string{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS": "45", "TRAVERSAL_PIPES_DRAIN_GRACE": "10s"},
+			check: wantDrain(10 * time.Second)},
+		{name: "explicit drain over the pod grace is capped", spiffeID: orgScoped,
+			env:   map[string]string{"TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS": "45", "TRAVERSAL_PIPES_DRAIN_GRACE": "60s"},
+			check: wantDrain(30 * time.Second)},
+		{name: "unset drains the default", spiffeID: orgScoped,
+			env:   map[string]string{},
+			check: wantDrain(30 * time.Second)},
+		{name: "zero drain grace", spiffeID: orgScoped,
+			env:     map[string]string{"TRAVERSAL_PIPES_DRAIN_GRACE": "0s"},
+			wantErr: "TRAVERSAL_PIPES_DRAIN_GRACE: must be positive"},
+		{name: "negative drain grace", spiffeID: orgScoped,
+			env:     map[string]string{"TRAVERSAL_PIPES_DRAIN_GRACE": "-5s"},
+			wantErr: "TRAVERSAL_PIPES_DRAIN_GRACE: must be a duration such as 15m"},
+		{name: "bad drain grace", spiffeID: orgScoped,
+			env:     map[string]string{"TRAVERSAL_PIPES_DRAIN_GRACE": "soon"},
+			wantErr: `TRAVERSAL_PIPES_DRAIN_GRACE: must be a duration such as 15m, got "soon"`},
 		{name: "bad forbidden CIDR", spiffeID: orgScoped,
 			env:     map[string]string{"TRAVERSAL_PIPES_FORBIDDEN_CIDRS": "10.9.0.0/16,10.9.0.1"},
 			wantErr: `TRAVERSAL_PIPES_FORBIDDEN_CIDRS: "10.9.0.1" is not a CIDR`},

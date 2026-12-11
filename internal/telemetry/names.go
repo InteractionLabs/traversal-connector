@@ -28,6 +28,11 @@ const (
 	MetricRawPipeEndTotal    = "connector.raw_pipe_end_total"
 	MetricRawPipeBytes       = "connector.raw_pipe_bytes_total"
 	MetricCapabilityTrust    = "connector.capability_trust"
+	// MetricDrainDuration is how long a stopping connector's drain took, by
+	// outcome (complete or timeout); MetricDrainRequestsCutTotal counts the
+	// requests still in flight when the drain's grace ran out.
+	MetricDrainDuration         = "connector.drain_duration_seconds"
+	MetricDrainRequestsCutTotal = "connector.drain_requests_cut_total"
 	// MetricEgressProxyUnresolvedDialTotal counts dials handed to the egress
 	// proxy, by target_kind: hostname (the proxy resolves it, so the
 	// connector's address floor did not see its addresses) or ip.

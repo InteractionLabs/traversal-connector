@@ -94,6 +94,14 @@ sidecar_env() {
 # Kyverno's require-pod-probes ask of every container.
 assert_contains "$tmp_dir/sidecar.yaml" "GET /-/healthy HTTP/1.0"
 assert_contains "$tmp_dir/sidecar.yaml" "GET /-/ready HTTP/1.0"
+# From Kubernetes 1.29 the sidecar is a native sidecar, so it outlives the
+# connector's drain; older clusters run it as a regular container.
+render sidecar-native "$fixtures/sidecar-values.yaml" --kube-version 1.29.0
+assert_contains "$tmp_dir/sidecar-native.yaml" $'      initContainers:\n        - name: telemetry-sidecar\n          restartPolicy: Always\n'
+render sidecar-regular "$fixtures/sidecar-values.yaml" --kube-version 1.28.0
+assert_contains "$tmp_dir/sidecar-regular.yaml" $'        - name: telemetry-sidecar\n          image: '
+assert_not_contains "$tmp_dir/sidecar-regular.yaml" 'initContainers'
+assert_not_contains "$tmp_dir/sidecar-regular.yaml" 'restartPolicy'
 
 # The sidecar egresses over the transport otel.protocol selects for the
 # connector, to the endpoints the connector would export to directly. The
@@ -466,11 +474,74 @@ for scenario in direct sidecar disabled; do
 done
 assert_contains "$tmp_dir/sidecar.yaml" 'mountPath: /var/lib/telemetry-sidecar'
 
-# The pod's grace covers the connector's stop: up to 5 s of HTTP shutdown, 20 s
-# of pipe drain, and 5 s of exporter shutdown.
-assert_contains "$tmp_dir/direct.yaml" $'      terminationGracePeriodSeconds: 40\n'
-render grace "$fixtures/direct-export-values.yaml" --set terminationGracePeriodSeconds=90
-assert_contains "$tmp_dir/grace.yaml" $'      terminationGracePeriodSeconds: 90\n'
+# terminationGracePeriodSeconds is the single setting: the pod gets it, and the
+# connector gets it as an env var and drains for it minus 15 s.
+assert_contains "$tmp_dir/direct.yaml" $'      terminationGracePeriodSeconds: 45\n'
+assert_contains "$tmp_dir/direct.yaml" $'            - name: TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS\n              value: "45"\n'
+assert_not_contains "$tmp_dir/direct.yaml" 'TRAVERSAL_PIPES_DRAIN_GRACE'
+render grace "$fixtures/direct-export-values.yaml" --set terminationGracePeriodSeconds=135
+assert_contains "$tmp_dir/grace.yaml" $'      terminationGracePeriodSeconds: 135\n'
+assert_contains "$tmp_dir/grace.yaml" $'            - name: TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS\n              value: "135"\n'
+render grace-min "$fixtures/direct-export-values.yaml" --set terminationGracePeriodSeconds=16
+assert_contains "$tmp_dir/grace-min.yaml" $'      terminationGracePeriodSeconds: 16\n'
+assert_contains "$tmp_dir/grace-min.yaml" $'              value: "16"\n'
+render grace-max "$fixtures/direct-export-values.yaml" --set terminationGracePeriodSeconds=86400
+assert_contains "$tmp_dir/grace-max.yaml" $'      terminationGracePeriodSeconds: 86400\n'
+assert_contains "$tmp_dir/grace-max.yaml" $'              value: "86400"\n'
+assert_render_fails grace-too-long 'terminationGracePeriodSeconds must be at most 86400 (got 86401)' \
+  -f "$fixtures/direct-export-values.yaml" --set terminationGracePeriodSeconds=86401
+assert_render_fails grace-15 'terminationGracePeriodSeconds must be at least 16 (got 15)' \
+  -f "$fixtures/direct-export-values.yaml" --set terminationGracePeriodSeconds=15
+assert_render_fails grace-text 'terminationGracePeriodSeconds must be a whole number of seconds, 16 to 86400 (got "abc")' \
+  -f "$fixtures/direct-export-values.yaml" --set-string terminationGracePeriodSeconds=abc
+assert_render_fails grace-fraction 'terminationGracePeriodSeconds must be a whole number of seconds, 16 to 86400 (got "1.5")' \
+  -f "$fixtures/direct-export-values.yaml" --set terminationGracePeriodSeconds=1.5
+
+# A PodDisruptionBudget allows 25% of the replicas (rounded up by Kubernetes) to
+# be evicted at once by default, can be set to an integer or to minAvailable
+# instead, and is not rendered when off.
+assert_contains "$tmp_dir/direct.yaml" $'apiVersion: policy/v1\nkind: PodDisruptionBudget\n'
+assert_contains "$tmp_dir/direct.yaml" $'spec:\n  maxUnavailable: "25%"\n  unhealthyPodEvictionPolicy: AlwaysAllow\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: traversal-connector-charts\n      app.kubernetes.io/instance: direct\n'
+render pdb-min-available "$fixtures/direct-export-values.yaml" \
+  --set podDisruptionBudget.maxUnavailable=null --set podDisruptionBudget.minAvailable=2
+assert_contains "$tmp_dir/pdb-min-available.yaml" $'spec:\n  minAvailable: 2\n'
+assert_not_contains "$tmp_dir/pdb-min-available.yaml" 'maxUnavailable'
+render pdb-integer "$fixtures/direct-export-values.yaml" --set podDisruptionBudget.maxUnavailable=1
+assert_contains "$tmp_dir/pdb-integer.yaml" $'spec:\n  maxUnavailable: 1\n'
+render pdb-percent "$fixtures/direct-export-values.yaml" --set-string podDisruptionBudget.maxUnavailable=50%
+assert_contains "$tmp_dir/pdb-percent.yaml" $'spec:\n  maxUnavailable: "50%"\n'
+render pdb-disabled "$fixtures/direct-export-values.yaml" --set podDisruptionBudget.enabled=false
+assert_not_contains "$tmp_dir/pdb-disabled.yaml" 'PodDisruptionBudget'
+assert_render_fails pdb-both 'podDisruptionBudget.maxUnavailable and podDisruptionBudget.minAvailable cannot both be set' \
+  -f "$fixtures/direct-export-values.yaml" --set podDisruptionBudget.minAvailable=2
+assert_render_fails pdb-neither 'podDisruptionBudget needs maxUnavailable or minAvailable' \
+  -f "$fixtures/direct-export-values.yaml" --set podDisruptionBudget.maxUnavailable=null
+
+# unhealthyPodEvictionPolicy defaults to AlwaysAllow so a drain can evict unready
+# pods; it can be changed, omitted with "", is checked, and is left out on
+# clusters older than 1.27, which do not have the field.
+render pdb-if-healthy "$fixtures/direct-export-values.yaml" \
+  --set-string podDisruptionBudget.unhealthyPodEvictionPolicy=IfHealthyBudget
+assert_contains "$tmp_dir/pdb-if-healthy.yaml" $'  unhealthyPodEvictionPolicy: IfHealthyBudget\n'
+render pdb-policy-omitted "$fixtures/direct-export-values.yaml" \
+  --set-string podDisruptionBudget.unhealthyPodEvictionPolicy=
+assert_contains "$tmp_dir/pdb-policy-omitted.yaml" 'kind: PodDisruptionBudget'
+assert_not_contains "$tmp_dir/pdb-policy-omitted.yaml" 'unhealthyPodEvictionPolicy'
+assert_render_fails pdb-policy-invalid 'podDisruptionBudget.unhealthyPodEvictionPolicy must be IfHealthyBudget, AlwaysAllow, or "" to omit it' \
+  -f "$fixtures/direct-export-values.yaml" --set-string podDisruptionBudget.unhealthyPodEvictionPolicy=Never
+render pdb-old-cluster "$fixtures/direct-export-values.yaml" --kube-version 1.26.0
+assert_contains "$tmp_dir/pdb-old-cluster.yaml" 'kind: PodDisruptionBudget'
+assert_not_contains "$tmp_dir/pdb-old-cluster.yaml" 'unhealthyPodEvictionPolicy'
+render pdb-min-cluster "$fixtures/direct-export-values.yaml" --kube-version 1.27.0
+assert_contains "$tmp_dir/pdb-min-cluster.yaml" $'  unhealthyPodEvictionPolicy: AlwaysAllow\n'
+# topologySpreadConstraints are passed through to the pod; unset, none renders.
+assert_not_contains "$tmp_dir/direct.yaml" 'topologySpreadConstraints'
+render spread "$fixtures/direct-export-values.yaml" \
+  --set 'topologySpreadConstraints[0].maxSkew=1' \
+  --set 'topologySpreadConstraints[0].topologyKey=kubernetes.io/hostname' \
+  --set 'topologySpreadConstraints[0].whenUnsatisfiable=ScheduleAnyway' \
+  --set 'topologySpreadConstraints[0].labelSelector.matchLabels.app\.kubernetes\.io/name=traversal-connector-charts'
+assert_contains "$tmp_dir/spread.yaml" $'      topologySpreadConstraints:\n        - labelSelector:\n            matchLabels:\n              app.kubernetes.io/name: traversal-connector-charts\n          maxSkew: 1\n          topologyKey: kubernetes.io/hostname\n          whenUnsatisfiable: ScheduleAnyway'
 
 # The connector sets Go's soft memory limit from its container's: the
 # downward API renders limits.memory in bytes, and the connector takes 90%.

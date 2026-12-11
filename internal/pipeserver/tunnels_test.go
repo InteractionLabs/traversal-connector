@@ -82,6 +82,34 @@ func nextTunnel(
 	}
 }
 
+// TestDrainGrace: a stopping connector gives a pipe that never finishes
+// DrainGrace before it closes the tunnels, not the 20 s default.
+func TestDrainGrace(t *testing.T) {
+	const grace = 300 * time.Millisecond
+	tunnels := &Tunnels{ConnectorID: connector, Count: 1, DrainGrace: grace,
+		Server: &Server{ConnectorID: connector, metrics: testMetrics(t)}}
+	accept := controller(t, tunnels)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := tunnels.Start(ctx)
+	nextTunnel(t, accept, 5*time.Second)
+
+	if !tunnels.Server.pipes.Add(0) { // a pipe that stays open
+		t.Fatal("pipe not admitted")
+	}
+	defer tunnels.Server.pipes.Done()
+	stopped := time.Now()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("tunnels still open 5 s after stop with a 300 ms grace")
+	}
+	if took := time.Since(stopped); took < grace {
+		t.Errorf("tunnels closed after %v, before the %v grace", took, grace)
+	}
+}
+
 // TestReady: a connector is unready until its first tunnel, and losing
 // tunnels after that (a controller rollout) does not make it unready.
 func TestReady(t *testing.T) {
