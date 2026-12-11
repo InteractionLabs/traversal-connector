@@ -66,9 +66,13 @@ evicts pods: voluntary disruptions that can take several replicas at once. A
 stopping connector refuses new pipes, then lets open ones finish for
 `pipes.drainGrace` (default `20s`) before it ends them.
 
-- `podDisruptionBudget` keeps voluntary evictions to one replica at a time by
-  default (`maxUnavailable: 1`), so the others keep serving while one drains.
-  Set `minAvailable` instead, with `maxUnavailable` set to `null`; setting both
+- `podDisruptionBudget` allows up to a quarter of the replicas to be
+  voluntarily evicted at once by default (`maxUnavailable: "25%"`), so the
+  others keep serving while they drain. Kubernetes rounds the percentage up, so
+  at least one replica can always be evicted: 5 replicas allow 2, 3 allow 1, and
+  1 allows 1. A budget that scales with the replica count keeps node rotations
+  moving on a large install. Set `maxUnavailable: 1` to evict one replica at a
+  time. Set `minAvailable` instead, with `maxUnavailable` set to `null`; setting both
   fails at render. `podDisruptionBudget.enabled: false` renders none.
   `podDisruptionBudget.unhealthyPodEvictionPolicy` defaults to `AlwaysAllow`, so
   a drain can always evict unready pods and replace a stuck node while the budget

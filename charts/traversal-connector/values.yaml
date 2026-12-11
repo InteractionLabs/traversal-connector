@@ -276,13 +276,16 @@ probes:
 # default 20 s drain.
 terminationGracePeriodSeconds: 40
 
-# Keeps voluntary evictions (node drains, autoscaler consolidation) to one
-# replica at a time, so the others keep serving while it drains. Set either
-# maxUnavailable or minAvailable, not both. An integer or a percentage, such
-# as 1 or "25%".
+# Limits voluntary evictions (node drains, autoscaler consolidation) so the
+# remaining replicas keep serving while others drain. The default "25%" lets up
+# to a quarter of the replicas be evicted at once, so a large install can still
+# drain several at a time. Kubernetes rounds a percentage up (5 replicas allow
+# 2, 3 allow 1, 1 allows 1), so at least one replica can always be evicted.
+# Set either maxUnavailable or minAvailable, not both. An integer or a
+# percentage, such as 1 or "25%". Use 1 to evict one replica at a time.
 podDisruptionBudget:
   enabled: true
-  maxUnavailable: 1
+  maxUnavailable: "25%"
   minAvailable: ""
   # IfHealthyBudget, AlwaysAllow, or "" to omit the field. AlwaysAllow lets a
   # drain evict unready pods at any time, so it can replace a stuck node; the

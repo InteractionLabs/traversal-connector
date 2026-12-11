@@ -499,16 +499,19 @@ for bad in 1h30m 1.5s 500ms 0s soon -5s; do
     -f "$fixtures/direct-export-values.yaml" --set-string pipes.drainGrace="$bad" --set terminationGracePeriodSeconds=600
 done
 
-# A PodDisruptionBudget keeps voluntary evictions to one replica at a time by
-# default, can be set by minAvailable instead, and is not rendered when off.
+# A PodDisruptionBudget allows 25% of the replicas (rounded up by Kubernetes) to
+# be evicted at once by default, can be set to an integer or to minAvailable
+# instead, and is not rendered when off.
 assert_contains "$tmp_dir/direct.yaml" $'apiVersion: policy/v1\nkind: PodDisruptionBudget\n'
-assert_contains "$tmp_dir/direct.yaml" $'spec:\n  maxUnavailable: 1\n  unhealthyPodEvictionPolicy: AlwaysAllow\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: traversal-connector-charts\n      app.kubernetes.io/instance: direct\n'
+assert_contains "$tmp_dir/direct.yaml" $'spec:\n  maxUnavailable: "25%"\n  unhealthyPodEvictionPolicy: AlwaysAllow\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: traversal-connector-charts\n      app.kubernetes.io/instance: direct\n'
 render pdb-min-available "$fixtures/direct-export-values.yaml" \
   --set podDisruptionBudget.maxUnavailable=null --set podDisruptionBudget.minAvailable=2
 assert_contains "$tmp_dir/pdb-min-available.yaml" $'spec:\n  minAvailable: 2\n'
 assert_not_contains "$tmp_dir/pdb-min-available.yaml" 'maxUnavailable'
-render pdb-percent "$fixtures/direct-export-values.yaml" --set-string podDisruptionBudget.maxUnavailable=25%
-assert_contains "$tmp_dir/pdb-percent.yaml" $'spec:\n  maxUnavailable: "25%"\n'
+render pdb-integer "$fixtures/direct-export-values.yaml" --set podDisruptionBudget.maxUnavailable=1
+assert_contains "$tmp_dir/pdb-integer.yaml" $'spec:\n  maxUnavailable: 1\n'
+render pdb-percent "$fixtures/direct-export-values.yaml" --set-string podDisruptionBudget.maxUnavailable=50%
+assert_contains "$tmp_dir/pdb-percent.yaml" $'spec:\n  maxUnavailable: "50%"\n'
 render pdb-disabled "$fixtures/direct-export-values.yaml" --set podDisruptionBudget.enabled=false
 assert_not_contains "$tmp_dir/pdb-disabled.yaml" 'PodDisruptionBudget'
 assert_render_fails pdb-both 'podDisruptionBudget.maxUnavailable and podDisruptionBudget.minAvailable cannot both be set' \
