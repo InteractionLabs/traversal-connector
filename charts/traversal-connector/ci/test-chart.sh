@@ -502,7 +502,7 @@ done
 # A PodDisruptionBudget keeps voluntary evictions to one replica at a time by
 # default, can be set by minAvailable instead, and is not rendered when off.
 assert_contains "$tmp_dir/direct.yaml" $'apiVersion: policy/v1\nkind: PodDisruptionBudget\n'
-assert_contains "$tmp_dir/direct.yaml" $'spec:\n  maxUnavailable: 1\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: traversal-connector-charts\n      app.kubernetes.io/instance: direct\n'
+assert_contains "$tmp_dir/direct.yaml" $'spec:\n  maxUnavailable: 1\n  unhealthyPodEvictionPolicy: AlwaysAllow\n  selector:\n    matchLabels:\n      app.kubernetes.io/name: traversal-connector-charts\n      app.kubernetes.io/instance: direct\n'
 render pdb-min-available "$fixtures/direct-export-values.yaml" \
   --set podDisruptionBudget.maxUnavailable=null --set podDisruptionBudget.minAvailable=2
 assert_contains "$tmp_dir/pdb-min-available.yaml" $'spec:\n  minAvailable: 2\n'
@@ -516,6 +516,23 @@ assert_render_fails pdb-both 'podDisruptionBudget.maxUnavailable and podDisrupti
 assert_render_fails pdb-neither 'podDisruptionBudget needs maxUnavailable or minAvailable' \
   -f "$fixtures/direct-export-values.yaml" --set podDisruptionBudget.maxUnavailable=null
 
+# unhealthyPodEvictionPolicy defaults to AlwaysAllow so a drain can evict unready
+# pods; it can be changed, omitted with "", is checked, and is left out on
+# clusters older than 1.27, which do not have the field.
+render pdb-if-healthy "$fixtures/direct-export-values.yaml" \
+  --set-string podDisruptionBudget.unhealthyPodEvictionPolicy=IfHealthyBudget
+assert_contains "$tmp_dir/pdb-if-healthy.yaml" $'  unhealthyPodEvictionPolicy: IfHealthyBudget\n'
+render pdb-policy-omitted "$fixtures/direct-export-values.yaml" \
+  --set-string podDisruptionBudget.unhealthyPodEvictionPolicy=
+assert_contains "$tmp_dir/pdb-policy-omitted.yaml" 'kind: PodDisruptionBudget'
+assert_not_contains "$tmp_dir/pdb-policy-omitted.yaml" 'unhealthyPodEvictionPolicy'
+assert_render_fails pdb-policy-invalid 'podDisruptionBudget.unhealthyPodEvictionPolicy must be IfHealthyBudget, AlwaysAllow, or "" to omit it' \
+  -f "$fixtures/direct-export-values.yaml" --set-string podDisruptionBudget.unhealthyPodEvictionPolicy=Never
+render pdb-old-cluster "$fixtures/direct-export-values.yaml" --kube-version 1.26.0
+assert_contains "$tmp_dir/pdb-old-cluster.yaml" 'kind: PodDisruptionBudget'
+assert_not_contains "$tmp_dir/pdb-old-cluster.yaml" 'unhealthyPodEvictionPolicy'
+render pdb-min-cluster "$fixtures/direct-export-values.yaml" --kube-version 1.27.0
+assert_contains "$tmp_dir/pdb-min-cluster.yaml" $'  unhealthyPodEvictionPolicy: AlwaysAllow\n'
 # topologySpreadConstraints are passed through to the pod; unset, none renders.
 assert_not_contains "$tmp_dir/direct.yaml" 'topologySpreadConstraints'
 render spread "$fixtures/direct-export-values.yaml" \

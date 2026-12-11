@@ -284,6 +284,11 @@ podDisruptionBudget:
   enabled: true
   maxUnavailable: 1
   minAvailable: ""
+  # IfHealthyBudget, AlwaysAllow, or "" to omit the field. AlwaysAllow lets a
+  # drain evict unready pods at any time, so it can replace a stuck node; the
+  # budget still protects ready ones. Needs Kubernetes 1.27 or later; the chart
+  # omits the field on older clusters.
+  unhealthyPodEvictionPolicy: AlwaysAllow
 
 podSecurityContext:
   fsGroup: 65532

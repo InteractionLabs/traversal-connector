@@ -8,6 +8,10 @@
 {{- if not (or $maxUnavailable $minAvailable) -}}
 {{- fail "podDisruptionBudget needs maxUnavailable or minAvailable; set podDisruptionBudget.enabled=false to render none." -}}
 {{- end -}}
+{{- $evictionPolicy := ternary "" (toString $pdb.unhealthyPodEvictionPolicy) (kindIs "invalid" $pdb.unhealthyPodEvictionPolicy) -}}
+{{- if not (has $evictionPolicy (list "" "IfHealthyBudget" "AlwaysAllow")) -}}
+{{- fail (printf "podDisruptionBudget.unhealthyPodEvictionPolicy must be IfHealthyBudget, AlwaysAllow, or \"\" to omit it, not %q." $evictionPolicy) -}}
+{{- end -}}
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
@@ -20,6 +24,10 @@ spec:
   minAvailable: {{ if regexMatch `^[0-9]+$` $minAvailable }}{{ $minAvailable }}{{ else }}{{ $minAvailable | quote }}{{ end }}
   {{- else }}
   maxUnavailable: {{ if regexMatch `^[0-9]+$` $maxUnavailable }}{{ $maxUnavailable }}{{ else }}{{ $maxUnavailable | quote }}{{ end }}
+  {{- end }}
+  {{- /* Beta and on by default since Kubernetes 1.27, GA in 1.31. */}}
+  {{- if and $evictionPolicy (semverCompare ">=1.27-0" .Capabilities.KubeVersion.Version) }}
+  unhealthyPodEvictionPolicy: {{ $evictionPolicy }}
   {{- end }}
   selector:
     matchLabels:

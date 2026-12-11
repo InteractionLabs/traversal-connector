@@ -70,6 +70,10 @@ stopping connector refuses new pipes, then lets open ones finish for
   default (`maxUnavailable: 1`), so the others keep serving while one drains.
   Set `minAvailable` instead, with `maxUnavailable` set to `null`; setting both
   fails at render. `podDisruptionBudget.enabled: false` renders none.
+  `podDisruptionBudget.unhealthyPodEvictionPolicy` defaults to `AlwaysAllow`, so
+  a drain can always evict unready pods and replace a stuck node while the budget
+  still protects ready ones; `IfHealthyBudget` restores the Kubernetes default,
+  `""` omits the field, and clusters older than 1.27 never get it.
 - `pipes.drainGrace` (`TRAVERSAL_PIPES_DRAIN_GRACE`) is how long open pipes get.
   Size it to the longest request you expect. It takes whole seconds or minutes,
   such as `45s` or `2m`.
