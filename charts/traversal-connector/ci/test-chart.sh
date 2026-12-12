@@ -23,6 +23,12 @@ assert_not_contains() {
   fi
 }
 
+assert_connector_image() {
+  local file=$1 expected=$2 actual
+  actual=$(awk '/^        - name: connector$/ { getline; sub(/^          image: /, ""); print; exit }' "$file")
+  [[ "$actual" == "\"$expected\"" ]] || fail "expected connector image '$expected' in $file, got $actual"
+}
+
 render() {
   local name=$1 values=$2
   shift 2
@@ -45,7 +51,7 @@ assert_not_contains "$tmp_dir/direct.yaml" 'redaction-rules'
 assert_not_contains "$tmp_dir/direct.yaml" 'REDACTION_RULES_FILE'
 assert_contains "$tmp_dir/direct.yaml" 'name: TRAVERSAL_CONFIG_ENABLED'
 assert_not_contains "$tmp_dir/direct.yaml" 'TRAVERSAL_CONFIG_ENDPOINT'
-assert_contains "$tmp_dir/direct.yaml" 'image: "traversalext/traversal-connector:dev"'
+assert_connector_image "$tmp_dir/direct.yaml" traversalext/traversal-connector:dev
 assert_not_contains "$tmp_dir/direct.yaml" 'TRAVERSAL_CONTROLLER_CONNECT_TO'
 assert_not_contains "$tmp_dir/direct.yaml" 'OTEL_EXPORTER_OTLP_CONNECT_TO'
 
@@ -57,7 +63,10 @@ assert_contains "$tmp_dir/direct-connect-to.yaml" 'value: "edge-istio.traversal-
 assert_contains "$tmp_dir/direct-connect-to.yaml" 'name: OTEL_EXPORTER_OTLP_CONNECT_TO'
 
 render override "$fixtures/direct-export-values.yaml" --set-string image.tag=v9.8.7
-assert_contains "$tmp_dir/override.yaml" 'image: "traversalext/traversal-connector:v9.8.7"'
+assert_connector_image "$tmp_dir/override.yaml" traversalext/traversal-connector:v9.8.7
+
+render null-digest "$fixtures/direct-export-values.yaml" --set image.digest=null
+assert_connector_image "$tmp_dir/null-digest.yaml" traversalext/traversal-connector:dev
 
 render upstream-inline "$fixtures/direct-export-values.yaml" --set-string upstreamTLS.caPEM=synthetic-upstream-ca
 assert_contains "$tmp_dir/upstream-inline.yaml" $'  name: upstream-inline-traversal-connector-upstream-tls\n'
@@ -102,6 +111,52 @@ render sidecar-regular "$fixtures/sidecar-values.yaml" --kube-version 1.28.0
 assert_contains "$tmp_dir/sidecar-regular.yaml" $'        - name: telemetry-sidecar\n          image: '
 assert_not_contains "$tmp_dir/sidecar-regular.yaml" 'initContainers'
 assert_not_contains "$tmp_dir/sidecar-regular.yaml" 'restartPolicy'
+
+digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+repository=registry.example.invalid:5000/test/connector
+tag=v9.8.7
+image_overrides=(--set-string "image.repository=$repository" --set-string "image.tag=$tag"
+  --set-string image.pullPolicy=Always --set-string 'image.pullSecrets[0].name=ci-pull')
+printf 'image:\n  digest: "%s"\n' "$digest" > "$tmp_dir/pin-values.yaml"
+render pinned "$fixtures/sidecar-values.yaml" "${image_overrides[@]}" \
+  -f "$tmp_dir/pin-values.yaml" --set-string image.digest=
+assert_connector_image "$tmp_dir/pinned.yaml" "$repository:$tag"
+assert_contains "$tmp_dir/pinned.yaml" 'imagePullPolicy: Always'
+assert_contains "$tmp_dir/pinned.yaml" 'name: ci-pull'
+# Pinning must change only the connector image, including with pull overrides and sidecar enabled.
+awk -v tagged="          image: \"$repository:$tag\"" -v pinned="          image: \"$repository:$tag@$digest\"" \
+  '$0 == tagged { $0 = pinned } { print }' "$tmp_dir/pinned.yaml" > "$tmp_dir/pinned-expected.yaml"
+render pinned "$fixtures/sidecar-values.yaml" "${image_overrides[@]}" -f "$tmp_dir/pin-values.yaml"
+assert_connector_image "$tmp_dir/pinned.yaml" "$repository:$tag@$digest"
+[[ "$(sidecar_env "$tmp_dir/pinned.yaml" SERVICE_VERSION)" == "\"$tag\"" ]] ||
+  fail "SERVICE_VERSION must remain the explicit tag with a pinned image"
+diff -u "$tmp_dir/pinned-expected.yaml" "$tmp_dir/pinned.yaml" ||
+  fail "pinning the connector image changed other fields"
+
+render pin-ipv6 "$fixtures/direct-export-values.yaml" --set-string 'image.repository=[2001:db8::1]:5000/test/connector' \
+  --set-string "image.digest=$digest"
+assert_connector_image "$tmp_dir/pin-ipv6.yaml" "[2001:db8::1]:5000/test/connector:dev@$digest"
+
+for invalid in '' "$repository:$tag" "$repository@$digest" "$repository:$tag@$digest" \
+  "https://$repository" 'registry.example.invalid:port/test/connector' 'registry.example.invalid:5000' \
+  'test//connector' 'test/Connector' " $repository" "$repository "; do
+  assert_render_fails invalid-image-repository 'image.repository must be an image repository name' \
+    -f "$fixtures/direct-export-values.yaml" --set-string "image.repository=$invalid" --set-string "image.digest=$digest"
+done
+assert_render_fails non-string-image-repository 'image.repository must be an image repository name' \
+  -f "$fixtures/direct-export-values.yaml" --set image.repository=true --set-string "image.digest=$digest"
+assert_render_fails invalid-pinned-tag 'must be a plain image tag when image.digest is set' \
+  -f "$fixtures/direct-export-values.yaml" --set-string "image.tag=$tag@$digest" --set-string "image.digest=$digest"
+render legacy-pin "$fixtures/direct-export-values.yaml" --set-string "image.tag=$tag@$digest"
+assert_connector_image "$tmp_dir/legacy-pin.yaml" "traversalext/traversal-connector:$tag@$digest"
+
+for invalid in "${digest#sha256:}" "${digest%?}" "${digest}0" "${digest%?}g" "${digest%?}F" \
+  "sha512:${digest#sha256:}" "$repository@$digest" " $digest" "$digest " "$digest"$'\n'; do
+  assert_render_fails invalid-image-digest 'image.digest must be empty or a SHA-256 digest' \
+    -f "$fixtures/direct-export-values.yaml" --set-string "image.digest=$invalid"
+done
+assert_render_fails boolean-image-digest 'image.digest must be empty or a SHA-256 digest' \
+  -f "$fixtures/direct-export-values.yaml" --set image.digest=false
 
 # The sidecar egresses over the transport otel.protocol selects for the
 # connector, to the endpoints the connector would export to directly. The
@@ -258,6 +313,8 @@ render fsgroup-other "$fixtures/direct-export-values.yaml" --set podSecurityCont
 assert_contains "$tmp_dir/fsgroup-other.yaml" 'fsGroup: 10001'
 # Images before v0.10.3 do not read TLS_DIR; non-release tags are not checked.
 assert_render_fails old-image 'needs connector v0.10.3 or later' "${common[@]}" --set-string image.tag=v0.10.2
+assert_render_fails old-image-with-digest 'needs connector v0.10.3 or later' "${common[@]}" \
+  --set-string image.tag=v0.10.2 --set-string "image.digest=$digest"
 for tag in v0.10.3 0.10.3 v0.11.0 sha-0123456789abcdef prerelease-0123456789ab dev; do
   render "image-$tag" "$fixtures/direct-export-values.yaml" --set-string "image.tag=$tag"
 done
@@ -268,7 +325,12 @@ cp -R "$chart_dir" "$appversion_dir"
 sed -i.bak 's/^appVersion: .*/appVersion: v0.0.0/' "$appversion_dir/Chart.yaml"
 helm template appversion "$appversion_dir" -f "$fixtures/direct-export-values.yaml" >"$tmp_dir/appversion.yaml" ||
   fail "appversion: a chart whose appVersion is v0.0.0 must render with the default image.tag"
-assert_contains "$tmp_dir/appversion.yaml" 'image: "traversalext/traversal-connector:v0.0.0"'
+assert_connector_image "$tmp_dir/appversion.yaml" traversalext/traversal-connector:v0.0.0
+helm template appversion "$appversion_dir" -f "$fixtures/sidecar-values.yaml" \
+  --set-string "image.digest=$digest" > "$tmp_dir/appversion-digest.yaml"
+assert_connector_image "$tmp_dir/appversion-digest.yaml" "traversalext/traversal-connector:v0.0.0@$digest"
+[[ "$(sidecar_env "$tmp_dir/appversion-digest.yaml" SERVICE_VERSION)" == '"v0.0.0"' ]] ||
+  fail "SERVICE_VERSION must fall back to the chart appVersion with a pinned image"
 # A base64-encoded inline PEM reaches the Secret, and so both readers, decoded.
 render tls-b64 "$fixtures/direct-export-values.yaml" --set-string controllerTLS.existingSecret= \
   --set-string "controllerTLS.certPEM=$(printf -- '-----BEGIN CERTIFICATE-----\nx\n' | base64)" \
