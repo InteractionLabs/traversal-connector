@@ -27,6 +27,8 @@ import (
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe/rawpipetest"
 	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/configtest"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 	"github.com/InteractionLabs/traversal-connector/internal/redact"
 	"github.com/InteractionLabs/traversal-connector/internal/upstream"
 )
@@ -53,8 +55,12 @@ type harness struct {
 func newHarness(t *testing.T, cfg *config.Config, r *redact.Redactor, dest string) *harness {
 	t.Helper()
 	if cfg == nil {
-		cfg = &config.Config{UpstreamTLSVerify: true, RequestTimeout: 5 * time.Second,
-			MaxResponseBodySizeMB: 1, MaxDecodedResponseBodySizeMB: 4}
+		cfg = configtest.New(func(s *settings.Static, r *settings.Runtime) {
+			s.UpstreamTLSVerify = true
+			s.RequestTimeout = 5 * time.Second
+			r.MaxResponseBodySizeMB = 1
+			r.MaxDecodedResponseBodySizeMB = 4
+		})
 	}
 	if r == nil {
 		r = redact.NewRedactor()
@@ -77,11 +83,7 @@ func newHarness(t *testing.T, cfg *config.Config, r *redact.Redactor, dest strin
 	h.tunnels = &Tunnels{ConnectorID: connector, Count: 1, Kids: []string{"k"},
 		Server: &Server{ConnectorID: connector, Verifier: verifier, Upstream: up,
 			Certificate: cert, MaxPipes: 16, metrics: testMetrics(t),
-			PipeLimits: PipeLimits{
-				MaxStreams:       100,
-				StreamWindow:     256 << 10,
-				ConnectionWindow: 1 << 20,
-			},
+			Runtime: cfg.Runtime,
 			Ready: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = io.WriteString(w, `{"status":"ready"}`)
 			}),

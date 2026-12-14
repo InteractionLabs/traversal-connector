@@ -19,7 +19,7 @@ const (
 )
 
 // upstreamLatencyBucketsMs are the upstream latency histogram boundaries in
-// milliseconds. The highest finite bucket matches config.DefaultRequestTimeout
+// milliseconds. The highest finite bucket matches REQUEST_TIMEOUT's default
 // (60s) so slow and timed-out requests stay visible instead of all landing in
 // +Inf above the SDK default ceiling of 10s.
 var upstreamLatencyBucketsMs = []float64{

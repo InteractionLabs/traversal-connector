@@ -1,0 +1,133 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
+)
+
+// field is one setting: a struct field with a key tag.
+type field struct {
+	tag   reflect.StructTag
+	value reflect.Value
+	// runtime is whether it is a Runtime setting, rather than a Static one.
+	runtime bool
+}
+
+// fields are the settings in b, Static then Runtime, in their struct order.
+func fields(b *built) []field {
+	var all []field
+	static, runtime := reflect.ValueOf(&b.static).Elem(), reflect.ValueOf(&b.runtime).Elem()
+	for _, v := range []reflect.Value{static, runtime} {
+		for i := range v.NumField() {
+			if tag := v.Type().Field(i).Tag; tag.Get("key") != "" {
+				all = append(all,
+					field{tag, v.Field(i), v.Type() == reflect.TypeFor[settings.Runtime]()})
+			}
+		}
+	}
+	return all
+}
+
+// fill sets every setting in b from its input, or from its default when the
+// input is empty. A value that does not parse is an error, unless the setting
+// has invalid:"default": it then runs its default, and ignored says why. A
+// required setting unset is an error.
+func fill(b *built, in inputs) (ignored []error, _ error) {
+	var errs []error
+	for _, f := range fields(b) {
+		raw := in[f.key()]
+		if raw == "" {
+			raw = f.tag.Get("default")
+		}
+		err := f.set(raw)
+		if err != nil && f.tag.Get("invalid") == "default" {
+			ignored = append(ignored, fmt.Errorf("%w; running its default", err))
+			err = f.set(f.tag.Get("default"))
+		}
+		if err != nil {
+			errs = append(errs, err)
+		} else if f.tag.Get("required") == "true" && raw == "" {
+			errs = append(errs, fmt.Errorf("%s is required", f.env()))
+		}
+	}
+	return ignored, errors.Join(errs...)
+}
+
+// key is the setting's name in reports.
+func (f field) key() string { return f.tag.Get("key") }
+
+// env is the setting's first environment variable, the one documented.
+func (f field) env() string {
+	name, _, _ := strings.Cut(f.tag.Get("env"), ",")
+	return name
+}
+
+// local is the first of the setting's environment variables that is set.
+func (f field) local(getenv func(string) string) string {
+	for name := range strings.SplitSeq(f.tag.Get("env"), ",") {
+		if v := getenv(name); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// set parses raw into the field; empty is the zero value.
+func (f field) set(raw string) error {
+	v := f.value
+	switch {
+	case raw == "":
+		v.SetZero()
+	case v.Kind() == reflect.String:
+		v.SetString(raw)
+	case v.Kind() == reflect.Bool:
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return f.errorf("must be true or false, got %q", raw)
+		}
+		v.SetBool(b)
+	default:
+		n, err := f.parseInt(raw)
+		if err != nil {
+			return err
+		}
+		if limit := f.tag.Get("min"); limit != "" {
+			if lo, _ := f.parseInt(limit); n < lo {
+				return f.errorf("must be at least %s, got %q", limit, raw)
+			}
+		}
+		if limit := f.tag.Get("max"); limit != "" {
+			if hi, _ := f.parseInt(limit); n > hi {
+				return f.errorf("must be at most %s, got %q", limit, raw)
+			}
+		}
+		v.SetInt(n)
+	}
+	return nil
+}
+
+// parseInt reads raw as the field's integer or duration.
+func (f field) parseInt(raw string) (int64, error) {
+	if f.value.Type() == reflect.TypeFor[time.Duration]() {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return 0, f.errorf("must be a duration such as 15m, got %q", raw)
+		}
+		return int64(d), nil
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || f.value.OverflowInt(n) {
+		return 0, f.errorf("must be a whole number, got %q", raw)
+	}
+	return n, nil
+}
+
+func (f field) errorf(format string, args ...any) error {
+	return fmt.Errorf("%s (%s): %s", f.env(), f.key(), fmt.Sprintf(format, args...))
+}

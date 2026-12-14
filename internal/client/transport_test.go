@@ -15,10 +15,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/InteractionLabs/traversal-connector/internal/config"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 )
-
-func ptrTo[T any](v T) *T { return &v }
 
 // generateTestKeyPair returns a freshly-generated self-signed cert and key
 // as PEM strings. Used by tests that exercise the TLS transport path, since
@@ -57,7 +55,7 @@ func generateTestKeyPair(t *testing.T) (certPEM, keyPEM string) {
 }
 
 func TestNewTransport_NoProxy(t *testing.T) {
-	cfg := &config.Config{
+	cfg := settings.Static{
 		TraversalControllerURL: "http://localhost:9080",
 	}
 
@@ -72,9 +70,9 @@ func TestNewTransport_NoProxy(t *testing.T) {
 func TestNewTransport_WithTLSCertsAndProxy(t *testing.T) {
 	certPEM, keyPEM := generateTestKeyPair(t)
 
-	cfg := &config.Config{
+	cfg := settings.Static{
 		TraversalControllerURL: "https://controller.example.com:9080",
-		EgressProxyURL:         ptrTo("http://proxy.example.com:3128"),
+		EgressProxyURL:         "http://proxy.example.com:3128",
 		TLSCert:                &certPEM,
 		TLSKey:                 &keyPEM,
 	}
@@ -121,7 +119,7 @@ func TestNewTransport_WithTLSCertsAndProxy(t *testing.T) {
 
 func TestNewTransport_TLSOverridePinsLogicalServerName(t *testing.T) {
 	certPEM, keyPEM := generateTestKeyPair(t)
-	cfg := &config.Config{
+	cfg := settings.Static{
 		TraversalControllerURL:       "https://logical-controller.example:9080/base",
 		TraversalControllerConnectTo: "127.0.0.1:9443",
 		TLSCert:                      &certPEM,
@@ -148,7 +146,7 @@ func TestNewTransport_HTTPSWithoutCertsReturnsError(t *testing.T) {
 	// In production this configuration is rejected by config.Load; if Load
 	// is bypassed, newTransport surfaces the error rather than silently
 	// falling back to a misleading transport.
-	cfg := &config.Config{
+	cfg := settings.Static{
 		TraversalControllerURL: "https://controller.example.com:9080",
 	}
 
@@ -158,9 +156,9 @@ func TestNewTransport_HTTPSWithoutCertsReturnsError(t *testing.T) {
 }
 
 func TestNewTransport_InvalidProxyURL(t *testing.T) {
-	cfg := &config.Config{
+	cfg := settings.Static{
 		TraversalControllerURL: "http://localhost:9080",
-		EgressProxyURL:         ptrTo("://bad-url"),
+		EgressProxyURL:         "://bad-url",
 	}
 
 	transport, err := newTransport(cfg)
