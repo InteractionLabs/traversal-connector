@@ -13,6 +13,7 @@ set -euo pipefail
 case "$1 $2" in
   "status --porcelain") printf '%s' "${FAKE_GIT_STATUS:-}" ;;
   "rev-parse --short") printf '%s\n' abc1234 ;;
+  "rev-parse HEAD") printf '%s\n' abc1234000000000000000000000000000000000 ;;
   *) exit 2 ;;
 esac
 FAKE_GIT
@@ -134,7 +135,7 @@ assert_no_push() {
 
 reset_logs
 output=$($builder local)
-grep -Fq 'buildx build --target production --load --tag traversal-connector:prerelease-abc1234 .' "$FAKE_DOCKER_LOG"
+grep -Fq 'buildx build --target production --load --build-arg VERSION=prerelease-abc1234 --build-arg COMMIT=abc1234000000000000000000000000000000000 --tag traversal-connector:prerelease-abc1234 .' "$FAKE_DOCKER_LOG"
 grep -Fq 'Loaded local prerelease image: traversal-connector:prerelease-abc1234' <<<"$output"
 [[ ! -s "$FAKE_AWS_LOG" ]]
 
@@ -150,6 +151,7 @@ PATH="$temp/local-bin" "$builder" local >/dev/null
 reset_logs
 $builder local --repository example.test/team/connector --tag prerelease-demo.1 >/dev/null
 grep -Fq -- '--tag example.test/team/connector:prerelease-demo.1' "$FAKE_DOCKER_LOG"
+grep -Fq -- '--build-arg VERSION=prerelease-demo.1' "$FAKE_DOCKER_LOG"
 
 reset_logs
 output=$($builder push --region us-west-2 --ecr-repository team/connector)
@@ -161,6 +163,7 @@ grep -Fq -- '--platform linux/amd64\,linux/arm64' "$FAKE_DOCKER_LOG"
 grep -Fq -- '--target production' "$FAKE_DOCKER_LOG"
 grep -Fq -- '--sbom=true' "$FAKE_DOCKER_LOG"
 grep -Fq -- '--provenance=mode=max' "$FAKE_DOCKER_LOG"
+grep -Fq -- '--build-arg VERSION=prerelease-abc1234 --build-arg COMMIT=abc1234000000000000000000000000000000000' "$FAKE_DOCKER_LOG"
 grep -Fq -- '--tag 000000000000.dkr.ecr.us-west-2.amazonaws.com/team/connector:prerelease-abc1234' "$FAKE_DOCKER_LOG"
 grep -Fq 'buildx imagetools inspect 000000000000.dkr.ecr.us-west-2.amazonaws.com/team/connector@sha256:aaaaaaaa' "$FAKE_DOCKER_LOG"
 grep -Fq 'Published unsigned prerelease image: 000000000000.dkr.ecr.us-west-2.amazonaws.com/team/connector@sha256:aaaaaaaa' <<<"$output"

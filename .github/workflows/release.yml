@@ -157,6 +157,10 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           target: production
+          # Compiled into the binary, which reports them.
+          build-args: |
+            VERSION=${{ needs.prepare.outputs.version }}
+            COMMIT=${{ github.sha }}
           push: true
           sbom: true
           provenance: mode=max
