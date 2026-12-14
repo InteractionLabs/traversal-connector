@@ -20,7 +20,9 @@ import (
 
 // Tunnels holds W tunnels to the controller host, serving pipes on each.
 type Tunnels struct {
-	ConnectorID string
+	// Hello is the preface each tunnel opens with: the connector ID, the
+	// capability trust the connector has loaded, and which process this is.
+	Hello rawpipe.Hello
 	// Addr is dialed; TLS carries the client certificate, the roots, and the
 	// controller host as ServerName.
 	Addr string
@@ -31,10 +33,6 @@ type Tunnels struct {
 	TLS    *tls.Config
 	Count  int
 	Server *Server
-	// Roots and Kids are the capability trust the connector has loaded,
-	// reported in the preface: each root's rawpipe.RootFingerprint, and the
-	// pinned keys' IDs.
-	Roots, Kids []string
 	// DrainGrace is the longest a stopping connector waits for requests in
 	// flight; zero means defaultDrainGrace. New derives it from the pod's
 	// termination grace (TRAVERSAL_TERMINATION_GRACE_PERIOD_SECONDS less
@@ -177,9 +175,7 @@ func (t *Tunnels) serveOne(ctx context.Context) error {
 		_ = c.Close()
 		return fmt.Errorf("%s did not accept the tunnel protocol", t.Addr)
 	}
-	if err := rawpipe.WritePreface(c, rawpipe.Hello{
-		ConnectorID: t.ConnectorID, Roots: t.Roots, Kids: t.Kids,
-	}); err != nil {
+	if err := rawpipe.WritePreface(c, t.Hello); err != nil {
 		_ = c.Close()
 		return err
 	}
