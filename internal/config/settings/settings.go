@@ -174,7 +174,7 @@ type Static struct {
 
 	// ConfigEnabled turns on fetching Traversal's overrides of these settings
 	// (package config). It is the customer's off switch.
-	ConfigEnabled bool `key:"configUpdates.enabled" env:"TRAVERSAL_CONFIG_ENABLED" default:"false"`
+	ConfigEnabled bool `key:"configUpdates.enabled" env:"TRAVERSAL_CONFIG_ENABLED" default:"false" show:"plain"`
 
 	// Kubernetes and the Go runtime.
 
@@ -243,5 +243,5 @@ type Runtime struct {
 	RedactionReloadInterval time.Duration `key:"redaction.reloadInterval"             env:"REDACTION_RELOAD_INTERVAL"               default:"10s"  min:"1ns" ota:"override" show:"plain"             invalid:"default"`
 	// ConfigRefreshInterval is how often overrides are fetched, plus up to
 	// 10% random delay. Only Traversal sets it.
-	ConfigRefreshInterval time.Duration `key:"configUpdates.refreshInterval"                                                      default:"30s"  min:"1ns" ota:"override"              max:"24h"`
+	ConfigRefreshInterval time.Duration `key:"configUpdates.refreshInterval"                                                      default:"30s"  min:"1ns" ota:"override" show:"plain" max:"24h"`
 }
