@@ -104,7 +104,7 @@ func (f field) set(raw string) error {
 	v := f.value
 	if u, ok := v.Addr().Interface().(encoding.TextUnmarshaler); ok && raw != "" {
 		if err := u.UnmarshalText([]byte(raw)); err != nil {
-			if f.tag.Get("show") != "" {
+			if f.tag.Get("show") != "plain" {
 				return f.errorf("is not a valid value") // the type's error may quote it
 			}
 			return f.errorf("%v", err)

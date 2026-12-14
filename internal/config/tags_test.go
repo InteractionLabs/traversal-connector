@@ -96,7 +96,7 @@ func TestSet_ErrorsShowValuesAsReported(t *testing.T) {
 		f         field
 		raw, want string
 	}{
-		{setting(&n, ``), "12x", `K (k): must be a whole number, got "12x"`},
+		{setting(&n, `show:"plain"`), "12x", `K (k): must be a whole number, got "12x"`},
 		{setting(&n, `show:"secret"`), canary, `K (k): must be a whole number, got "[REDACTED]"`},
 		{setting(&n, `show:"secret" max:"8"`), "12", `K (k): must be at most 8, got "[REDACTED]"`},
 		{setting(&n, `show:"secret" min:"1"`), "0", `K (k): must be at least 1, got "[REDACTED]"`},
@@ -105,7 +105,7 @@ func TestSet_ErrorsShowValuesAsReported(t *testing.T) {
 			`K (k): must be a duration such as 15m, got "[REDACTED]"`},
 		{setting(&n, `show:"url"`), "https://u:" + canary + "@h.example.com/p?key=" + canary,
 			`K (k): must be a whole number, got "https://h.example.com/p"`},
-		{setting(&q, ``), "x", `K (k): cannot read "x"`},
+		{setting(&q, `show:"plain"`), "x", `K (k): cannot read "x"`},
 		{setting(&q, `show:"secret"`), canary, `K (k): is not a valid value`},
 		{setting(&q, `show:"url"`), "https://u:" + canary + "@h.example.com",
 			`K (k): is not a valid value`},
