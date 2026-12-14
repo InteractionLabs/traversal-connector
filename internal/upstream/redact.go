@@ -242,11 +242,11 @@ func (c *Client) redact(ctx context.Context, host, contentType string, body []by
 	changed := false
 	if isJSON(mediaTypeOf(contentType)) {
 		var err error
-		if body, changed, err = c.redactor.ApplyJSON(ctx, host, body); err != nil {
+		if body, changed, err = c.rules.ApplyJSON(ctx, host, body); err != nil {
 			return nil, false, err
 		}
 	}
-	body, byteChanged := c.redactor.Apply(ctx, host, body)
+	body, byteChanged := c.rules.Apply(ctx, host, body)
 	return body, changed || byteChanged, nil
 }
 

@@ -197,40 +197,20 @@ otel:
       limits:
         memory: 256Mi
 
-# ─── Remote configuration (opt-in) ──────────────────────────────────────────
-# Uses the controller origin and /v1/config/<connectorID>; no endpoint override.
-# Publish a valid config before enabling. With local redaction also enabled,
-# the local rules are the fallback used only when the first fetch fails.
-# When enabled, startup requires a valid document (including explicit rules=[]);
-# a missing config or any other initial fetch failure blocks startup.
-configUpdates:
-  enabled: false
-  refreshInterval: "30s"
-  # Traversal's config signing keys, a Key-ID PEM bundle (the install command
-  # sets it). Set, only configs Traversal signed for this connector apply,
-  # while within their signed validity window (5 minutes' clock skew
-  # allowed), each at a version above the config applied and issued no
-  # earlier (the applied one re-sent is a no-op); empty, configs apply
-  # unsigned. The floor is in memory only: after a restart the connector
-  # accepts any validly signed config that has not expired, including an
-  # older one, until it applies one, so the window bounds that replay.
-  signingKeys: ""
-
 # ─── Local-file redaction (opt-in) ───────────────────────────────────────────
-# Set enabled: true and exactly one source. With configUpdates.enabled too,
-# these rules apply only when the connector cannot load its OTA config at start.
-# See the repository README for the local TOML format.
+# Set enabled: true and exactly one source. See the repository README for the
+# TOML format.
 redaction:
   enabled: false
   # How many responses from covered hosts the connector buffers and redacts at
   # once, each holding up to maxResponseBodySizeMB plus
   # maxDecodedResponseBodySizeMB in memory. One that waits its whole
-  # requestTimeout for a slot is refused (capacity). Applies to OTA rules too.
+  # requestTimeout for a slot is refused (capacity).
   maxConcurrent: ""  # TRAVERSAL_REDACTION_MAX_CONCURRENT (default 8, 1 to 1024)
   # While any rules exist, how long a long-lived response from a host no rule
   # covers (an event stream, a gRPC stream, a WebSocket) may run before it is
-  # ended cleanly and its client reopens it under the rules then current. An
-  # OTA rule added for the host otherwise reaches an open stream only when it
+  # ended cleanly and its client reopens it under the rules then current. A
+  # rule added for the host otherwise reaches an open stream only when it
   # ends, which could be up to pipes.maxLifetime. "0s" turns the cap off.
   uncoveredStreamMaxLifetime: ""  # TRAVERSAL_UNCOVERED_STREAM_MAX_LIFETIME (default 15m)
   reloadInterval: "10s"

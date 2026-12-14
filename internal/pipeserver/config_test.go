@@ -29,7 +29,6 @@ import (
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe"
 	"github.com/InteractionLabs/traversal-connector/internal/config"
 	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
-	"github.com/InteractionLabs/traversal-connector/internal/redact"
 	"github.com/InteractionLabs/traversal-connector/internal/telemetry"
 	"github.com/InteractionLabs/traversal-connector/internal/upstream"
 )
@@ -63,7 +62,7 @@ func loadConfig(t *testing.T, vars map[string]string) *config.Config {
 	for k, v := range all {
 		t.Setenv(k, v)
 	}
-	cfg, err := config.Load()
+	cfg, err := config.Load(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +234,7 @@ func TestNew(t *testing.T) {
 			if c.mutate != nil {
 				c.mutate(&cfg.Static)
 			}
-			tunnels, err := New(cfg, redact.NewRedactor(), http.NotFoundHandler())
+			tunnels, err := New(cfg, http.NotFoundHandler())
 			switch {
 			case c.wantErr == "" && err != nil:
 				t.Fatalf("unexpected error: %v", err)
@@ -260,7 +259,7 @@ func TestTunnelTLS(t *testing.T) {
 	cfg := connectorConfig(t, "spiffe://traversal.com/tenant/"+org+"/acme")
 	cfg.Static.TLSCA = &ca
 	cfg.Static.CapabilityIssuer, cfg.Static.CapabilityKeys = "traversal-raw-tunnel/test", keysPEM
-	tunnels, err := New(cfg, redact.NewRedactor(), http.NotFoundHandler())
+	tunnels, err := New(cfg, http.NotFoundHandler())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,8 +311,10 @@ func TestRootsVerifyForTheControllerHost(t *testing.T) {
 	t.Setenv("TRAVERSAL_CAPABILITY_KEYS", "")
 	root := testRoot(t)
 	t.Setenv("TRAVERSAL_CAPABILITY_ROOTS", rootPEM(root))
-	tunnels, err := New(connectorConfig(t, "spiffe://traversal.com/tenant/"+org+"/acme"),
-		redact.NewRedactor(), http.NotFoundHandler())
+	tunnels, err := New(
+		connectorConfig(t, "spiffe://traversal.com/tenant/"+org+"/acme"),
+		http.NotFoundHandler(),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -47,10 +47,11 @@ type Client struct {
 	// to offer h2 it must be assumed, and gRPC has no HTTP/1. http1 carries
 	// upgrades, which Go's transport keeps on HTTP/1 only for WebSocket.
 	auto, h2c, http1 *http.Transport
-	redactor         *redact.Redactor
 	// runtime is the current live settings. Forward reads them once per
-	// request, into the four limits below.
+	// request, into the redaction rules and the four limits below.
 	runtime func() *settings.Runtime
+	// rules are the customer's redaction rules.
+	rules redact.Rules
 	// maxRequest bounds a request body as it streams (0: no limit). maxBody
 	// and maxDecoded bound a buffered response on the wire and decoded, and
 	// are always finite; bufferFor bounds how long it may take to end.
@@ -66,13 +67,13 @@ type Client struct {
 }
 
 // New is a Client with cfg's settings: the static ones fixed now, the live
-// ones read as each request starts.
-func New(cfg *config.Config, r *redact.Redactor, dial Dialer) (*Client, error) {
+// ones, the redaction rules among them, read as each request starts.
+func New(cfg *config.Config, dial Dialer) (*Client, error) {
 	tlsCfg, err := trust(cfg.Static)
 	if err != nil {
 		return nil, err
 	}
-	m, err := newMetrics()
+	m, err := newMetrics(cfg.Runtime)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +87,6 @@ func New(cfg *config.Config, r *redact.Redactor, dial Dialer) (*Client, error) {
 		auto:       transport(tlsCfg, dial, auto, timeout),
 		h2c:        transport(tlsCfg, dial, h2c, timeout),
 		http1:      transport(tlsCfg, dial, http1, timeout),
-		redactor:   r,
 		runtime:    cfg.Runtime,
 		bufferFor:  timeout,
 		redactions: make(chan struct{}, cfg.Static.MaxConcurrentRedactions),
@@ -96,11 +96,12 @@ func New(cfg *config.Config, r *redact.Redactor, dial Dialer) (*Client, error) {
 	return c.limited(), nil
 }
 
-// limited is a copy of c with the limits in the current live settings, so
-// one request uses the same limits from start to end.
+// limited is a copy of c with the rules and limits in the current live
+// settings, so one request uses the same ones from start to end.
 func (c *Client) limited() *Client {
 	rt := c.runtime()
 	l := *c
+	l.rules = rt.RedactionRules
 	l.maxRequest = rt.MaxRequestBodySizeMB * bytesPerMB
 	l.maxBody = rt.MaxResponseBodySizeMB * bytesPerMB
 	l.maxDecoded = rt.MaxDecodedResponseBodySizeMB * bytesPerMB
@@ -174,7 +175,7 @@ func (c *Client) Forward(w http.ResponseWriter, r *http.Request, target *url.URL
 		r.Body = http.MaxBytesReader(w, r.Body, c.maxRequest)
 	}
 	start := time.Now()
-	covered := c.redactor.HasRulesForHost(host)
+	covered := c.rules.HasRulesForHost(host)
 	if covered {
 		if why := unredactableRequest(r); why != "" {
 			c.fail(w, r, c.refuse(ctx, target.Host, refusalUnredactable, errors.New(why)))

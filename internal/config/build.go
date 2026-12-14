@@ -1,16 +1,39 @@
 package config
 
-import "github.com/InteractionLabs/traversal-connector/internal/config/settings"
+import (
+	"os"
 
-// inputs are the text each setting is read from, by key: the value of the
-// first of its environment variables that is set, or "" when none is.
-type inputs map[string]string
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
+)
+
+// inputs are the text each setting is read from, by key.
+type inputs map[string]input
+
+// input is one setting's text: the value of the first of its environment
+// variables that is set, or, with file:"true", the contents of the file that
+// names. It is "" when none is set.
+type input struct {
+	text string
+	// fileErr is why the setting's file could not be read. It is a string so
+	// that the inputs of a file that stays unreadable compare equal.
+	fileErr string
+}
 
 // read is the inputs getenv gives.
 func read(getenv func(string) string) inputs {
 	in := inputs{}
 	for _, f := range fields(&built{}) {
-		in[f.key()] = f.local(getenv)
+		text := f.local(getenv)
+		if f.tag.Get("file") == "true" && text != "" {
+			//nolint:gosec // G304: the path is operator-set config.
+			data, err := os.ReadFile(text)
+			if err != nil {
+				in[f.key()] = input{fileErr: err.Error()}
+				continue
+			}
+			text = string(data)
+		}
+		in[f.key()] = input{text: text}
 	}
 	return in
 }
@@ -36,9 +59,10 @@ func build(in inputs) (built, error) {
 	if err := settings.Derive(&b.static); err != nil {
 		return built{}, err
 	}
-	if err := settings.Check(b.static); err != nil {
+	warnings, err := settings.Check(b.static, b.runtime)
+	if err != nil {
 		return built{}, err
 	}
-	b.warnings = ignored
+	b.warnings = append(ignored, warnings...)
 	return b, nil
 }

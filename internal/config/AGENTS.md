@@ -3,7 +3,7 @@
 The connector's settings live in these packages. The rest of the connector
 gets its settings only from `config` and `settings`.
 
-- **`config`** (this directory) loads the settings.
+- **`config`** (this directory) loads the settings and keeps them current.
 - **`settings`** (`settings/`) where settings are defined. Every setting is a
   tagged field in `settings/settings.go`. `Derive` (`settings/derive.go`)
   computes the settings that come from others, and `Check`
@@ -22,14 +22,17 @@ Every setting is in one of two structs:
 ## Adding a setting
 
 1. Add the setting to `Static` or `Runtime` in `settings/settings.go`.
-2. If its value is computed from other settings, compute it in `Derive`.
-3. If it must agree with other settings, check that in `Check`.
+2. If the type of the setting is not string, bool, number or duration, it must read its own value with an `UnmarshalText` method, next to the type.
+3. If its value is computed from other settings, compute it in `Derive`.
+4. If it must agree with other settings, check that in `Check`.
 
 When adding a new setting, you must consider each of these tags.
 See `settings/settings.go` for explanations of each.
 
 - `key` and `env`: its name in reports and its environment variable. Always
   set both.
+- `file`: whether its environment variable names a file whose contents are
+  its value. The file is read again while the connector runs.
 - `default`: its value when unset.
 - `min` and `max`: bounds for a number or a duration.
 - `required`: whether startup fails when it is unset.

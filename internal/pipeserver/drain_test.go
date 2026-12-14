@@ -54,7 +54,7 @@ func newDrainFixture(t *testing.T) *drainFixture {
 	t.Cleanup(dest.Close)
 	// Release before the destination closes, whichever way the test ends.
 	t.Cleanup(f.finish)
-	f.harness = newHarness(t, nil, nil, dest.Listener.Addr().String())
+	f.harness = newHarness(t, nil, dest.Listener.Addr().String())
 	tr := f.h2(drainAuthority)
 	for _, dial := range []*func(context.Context, string, string) (net.Conn, error){
 		&tr.DialContext, &tr.DialTLSContext,
