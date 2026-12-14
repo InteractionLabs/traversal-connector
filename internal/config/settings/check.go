@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 // maxTCPPort is the highest port an endpoint URL can name.
@@ -45,7 +47,24 @@ func checkStatic(s Static) error {
 	if err := validateControllerConnection(s); err != nil {
 		return err
 	}
+	if err := checkOverridesID(s); err != nil {
+		return err
+	}
 	return checkTelemetry(s)
+}
+
+// checkOverridesID requires, with config overrides on, a connector ID that
+// names exactly one overrides file: the gateway serves it by the ID in the
+// URL (package config fetches it).
+func checkOverridesID(s Static) error {
+	if !s.ConfigEnabled {
+		return nil
+	}
+	if id, err := uuid.Parse(s.ConnectorID); err != nil || id.String() != s.ConnectorID {
+		return errors.New("TRAVERSAL_CONNECTOR_ID (connectorID): config overrides need " +
+			"a canonical lowercase UUID")
+	}
+	return nil
 }
 
 // checkTelemetry requires telemetry export outside development: Traversal

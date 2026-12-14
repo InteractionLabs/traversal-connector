@@ -7,12 +7,20 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync"
 	"sync/atomic"
 
 	"github.com/joho/godotenv"
+	"go.opentelemetry.io/otel"
 
+	otlp "github.com/InteractionLabs/traversal-connector/connector-lib/telemetry"
+	"github.com/InteractionLabs/traversal-connector/internal/config/overrides"
 	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
+	"github.com/InteractionLabs/traversal-connector/internal/telemetry"
 )
+
+// instrumentationName names the config package's meter.
+const instrumentationName = "traversal-connector/config"
 
 // Config is the connector's settings. The Config Load returns keeps its
 // Runtime settings current while the connector runs (sync.go).
@@ -28,8 +36,13 @@ type Config struct {
 	// getenv reads the environment the settings come from. It is nil in a
 	// Config from New, which never syncs.
 	getenv func(string) string
-	// syncState is what sync knows of the settings' inputs. Only load, and
-	// then the sync goroutine, use it, so it needs no lock.
+	// fetch gets the overrides file; nil with TRAVERSAL_CONFIG_ENABLED off.
+	fetch *overrides.Fetcher
+
+	// mu guards syncState after load sets it: the sync goroutine writes it,
+	// and the refused gauge reads it.
+	mu sync.Mutex
+	// syncState is what sync knows of the settings' inputs.
 	syncState syncState
 }
 
@@ -46,6 +59,9 @@ func (c *Config) Runtime() *settings.Runtime { return c.runtime.Load() }
 
 // Loads connector settings from the environment or applies default values,
 // then keeps the Runtime settings current until ctx is done.
+// If TRAVERSAL_CONFIG_ENABLED is set, it also fetches config overrides from
+// the control-plane and applies them. Remote overrides are applied before
+// Load returns and are periodically refreshed thereafter.
 func Load(ctx context.Context) (*Config, error) {
 	if envFile := os.Getenv("ENV_FILE"); envFile != "" {
 		if err := godotenv.Load(envFile); err != nil {
@@ -66,16 +82,53 @@ func Load(ctx context.Context) (*Config, error) {
 }
 
 // load is the Config the connector starts on, with its settings built from
-// getenv. It does not start sync.
+// getenv. With TRAVERSAL_CONFIG_ENABLED it fetches Traversal's overrides
+// first, and fails closed: a failed fetch, a file it cannot read, or
+// overrides that do not build stop startup, since starting without them
+// could undo a fix or drop redaction rules. It does not start sync.
 func load(ctx context.Context, getenv func(string) string) (*Config, error) {
-	in := read(getenv)
+	var (
+		fetch *overrides.Fetcher
+		o     overrides.File
+	)
+	// The local settings must build on their own: the fetch needs some of
+	// them, such as the controller URL.
+	in := read(getenv, overrides.File{})
 	b, err := build(in)
 	if err != nil {
 		return nil, err
 	}
+	if b.static.ConfigEnabled {
+		if fetch, err = overrides.NewFetcher(b.static); err != nil {
+			return nil, fmt.Errorf("config overrides: %w", err)
+		}
+		if o, _, err = fetch.Fetch(ctx); err != nil {
+			return nil, fmt.Errorf("fetch config overrides: %w "+
+				"(TRAVERSAL_CONFIG_ENABLED=false starts without them)", err)
+		}
+		logOverrides(ctx, o)
+		in = read(getenv, o)
+		if b, err = build(in); err != nil {
+			return nil, fmt.Errorf("config overrides refused: %w "+
+				"(TRAVERSAL_CONFIG_ENABLED=false starts without them)", err)
+		}
+	}
 	logWarnings(ctx, b.warnings)
 	c := New(b.static, b.runtime)
-	c.getenv = getenv
-	c.syncState = syncState{latest: in, applied: in}
+	c.getenv, c.fetch = getenv, fetch
+	c.syncState = syncState{latest: in, applied: in, overrides: o}
+
+	err = otlp.NewObservableGauge(otel.Meter(instrumentationName), telemetry.MetricConfigRefused,
+		func() int64 {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if c.syncState.refused {
+				return 1
+			}
+			return 0
+		})
+	if err != nil {
+		return nil, fmt.Errorf("config refused metric: %w", err)
+	}
 	return c, nil
 }

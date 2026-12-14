@@ -3,26 +3,34 @@ package config
 import (
 	"os"
 
+	"github.com/InteractionLabs/traversal-connector/internal/config/overrides"
 	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 )
 
 // inputs are the text each setting is read from, by key.
 type inputs map[string]input
 
-// input is one setting's text: the value of the first of its environment
-// variables that is set, or, with file:"true", the contents of the file that
-// names. It is "" when none is set.
+// input is one setting's text: its override, if Traversal may override it
+// and has; else the value of the first of its environment variables that is
+// set, or, with file:"true", the contents of the file that names. It is ""
+// when none is set.
 type input struct {
 	text string
+	// override is whether the text is an override's.
+	override bool
 	// fileErr is why the setting's file could not be read. It is a string so
 	// that the inputs of a file that stays unreadable compare equal.
 	fileErr string
 }
 
-// read is the inputs getenv gives.
-func read(getenv func(string) string) inputs {
+// read is the inputs o and getenv give.
+func read(getenv func(string) string, o overrides.File) inputs {
 	in := inputs{}
 	for _, f := range fields(&built{}) {
+		if text, ok := o.Values[f.key()]; ok && f.overridable() {
+			in[f.key()] = input{text: text, override: true}
+			continue
+		}
 		text := f.local(getenv)
 		if f.tag.Get("file") == "true" && text != "" {
 			//nolint:gosec // G304: the path is operator-set config.
