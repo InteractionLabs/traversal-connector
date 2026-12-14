@@ -230,7 +230,7 @@ type Runtime struct {
 	// RedactionRules are the rules responses are redacted by, from the rules
 	// file REDACTION_RULES_FILE names (redact.Rules.UnmarshalText). Unset,
 	// there are none.
-	RedactionRules redact.Rules `key:"redaction.rules"                      env:"REDACTION_RULES_FILE"                                             ota:"override"                                            file:"true"`
+	RedactionRules redact.Rules `key:"redaction.rules"                      env:"REDACTION_RULES_FILE"                                             ota:"override" show:"plain"                               file:"true"`
 	// RedactionReloadInterval is how often files settings are read from, such
 	// as the rules file, are read again.
 	RedactionReloadInterval time.Duration `key:"redaction.reloadInterval"             env:"REDACTION_RELOAD_INTERVAL"               default:"10s"  min:"1ns" ota:"override" show:"plain"             invalid:"default"`
