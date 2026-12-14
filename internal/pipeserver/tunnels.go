@@ -16,6 +16,7 @@ import (
 
 	"github.com/InteractionLabs/traversal-connector/connector-lib/httpconnect"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/rawpipe"
+	"github.com/InteractionLabs/traversal-connector/internal/config"
 )
 
 // Tunnels holds W tunnels to the controller host, serving pipes on each.
@@ -147,7 +148,8 @@ func (t *Tunnels) dial(ctx context.Context) (*tls.Conn, error) {
 	}
 	raw, _, err := httpconnect.Dial(ctx, t.Proxy, t.Addr, nil) //nolint:bodyclose // Dial closes it
 	if err != nil {
-		return nil, fmt.Errorf("through EGRESS_PROXY_URL %s: %w", t.Proxy.Redacted(), err)
+		return nil, fmt.Errorf("through EGRESS_PROXY_URL %s: %w",
+			config.WithoutCredentials(t.Proxy.String()), err)
 	}
 	c := tls.Client(raw, t.TLS)
 	if err := c.HandshakeContext(ctx); err != nil {

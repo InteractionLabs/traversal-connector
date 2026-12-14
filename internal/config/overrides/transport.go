@@ -3,7 +3,6 @@ package overrides
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -28,10 +27,7 @@ const (
 func newTransport(cfg settings.Static) (http.RoundTripper, error) {
 	controllerURL, err := url.Parse(cfg.TraversalControllerURL)
 	if err != nil {
-		return nil, fmt.Errorf(
-			"invalid TRAVERSAL_CONTROLLER_URL %q: %w",
-			cfg.TraversalControllerURL, err,
-		)
+		return nil, errors.New("invalid TRAVERSAL_CONTROLLER_URL")
 	}
 
 	if controllerURL.Scheme != "https" {

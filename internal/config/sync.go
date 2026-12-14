@@ -10,18 +10,33 @@ import (
 	"time"
 
 	"github.com/InteractionLabs/traversal-connector/internal/config/overrides"
+	"github.com/InteractionLabs/traversal-connector/internal/config/settings"
 )
 
-// syncState is what sync knows of the settings' inputs.
+// syncState is what sync knows of the settings' inputs: where the running
+// settings came from, and what a restart would change, as Describe reports
+// them.
 type syncState struct {
 	// latest are the inputs last built, applied or refused.
 	latest inputs
 	// applied are the inputs the running settings were built from.
 	applied inputs
-	// overrides are the last overrides file fetched and read whole.
-	overrides overrides.File
-	// refused is whether latest were refused, for the refused gauge.
-	refused bool
+	// overrides are the last overrides file fetched and read whole, applied
+	// or refused, and appliedRevision the revision of the one the running
+	// settings were built from.
+	overrides       overrides.File
+	appliedRevision int64
+	// pending are the Static settings built from applied: what a restart
+	// would run.
+	pending settings.Static
+	// refused is whether latest were refused, for the refused gauge, and
+	// refusedReason why, as the refusal was logged.
+	refused       bool
+	refusedReason string
+	// fetchedAt is when a fetch of the overrides last succeeded, and fetchErr
+	// why the most recent one failed; "" when it did not.
+	fetchedAt time.Time
+	fetchErr  string
 }
 
 // sync keeps the Runtime settings current until ctx is done. It reads each
@@ -60,7 +75,11 @@ func (c *Config) refresh(ctx context.Context) {
 		return // TRAVERSAL_CONFIG_ENABLED is off.
 	}
 	o, changed, err := c.fetch.Fetch(ctx)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.syncState.fetchedAt, c.syncState.fetchErr = c.fetch.LastSuccess(), ""
 	if err != nil {
+		c.syncState.fetchErr = err.Error()
 		if ctx.Err() == nil {
 			slog.WarnContext(ctx, "config overrides refresh failed; keeping the running settings",
 				"error", err)
@@ -71,8 +90,6 @@ func (c *Config) refresh(ctx context.Context) {
 		return
 	}
 	logOverrides(ctx, o)
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.syncState.overrides = o
 	c.applyLocked(ctx)
 }
@@ -94,6 +111,9 @@ func (c *Config) applyLocked(ctx context.Context) {
 	in := read(c.getenv, c.syncState.overrides)
 	unchanged := maps.Equal(in, c.syncState.latest)
 	if unchanged && !c.syncState.refused {
+		// These are the running settings' inputs, so a new overrides file
+		// that changes none, such as a rollback to what runs, is applied.
+		c.syncState.appliedRevision = c.syncState.overrides.Revision
 		return
 	}
 	c.syncState.latest = in
@@ -102,14 +122,15 @@ func (c *Config) applyLocked(ctx context.Context) {
 		if !unchanged {
 			slog.WarnContext(ctx, "settings refused; keeping the running ones", "error", err)
 		}
-		c.syncState.refused = true
+		c.syncState.refused, c.syncState.refusedReason = true, err.Error()
 		return
 	}
 	if now, atRestart := changed(c.syncState.applied, in); len(now)+len(atRestart) > 0 {
 		slog.InfoContext(ctx, "settings changed", "keys", now, "keys_at_next_restart", atRestart)
 	}
-	c.syncState.applied = in
-	c.syncState.refused = false
+	c.syncState.applied, c.syncState.pending = in, next.static
+	c.syncState.refused, c.syncState.refusedReason = false, ""
+	c.syncState.appliedRevision = c.syncState.overrides.Revision
 	c.runtime.Store(&next.runtime)
 	logWarnings(ctx, next.warnings)
 }

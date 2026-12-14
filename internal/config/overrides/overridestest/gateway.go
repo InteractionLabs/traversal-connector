@@ -4,7 +4,9 @@ package overridestest
 
 import (
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,8 +16,8 @@ import (
 )
 
 // Gateway serves one connector's overrides file over the h2c an http://
-// controller URL speaks. It starts with the gateway's answer for a
-// connector with no file.
+// controller URL speaks, or, from NewTLS, over the TLS an https:// one
+// does. It starts with the gateway's answer for a connector with no file.
 type Gateway struct {
 	server      *httptest.Server
 	connectorID string
@@ -32,8 +34,7 @@ type Gateway struct {
 // New is a Gateway for connectorID, closed when tb ends.
 func New(tb testing.TB, connectorID string) *Gateway {
 	tb.Helper()
-	g := &Gateway{connectorID: connectorID, status: http.StatusNotFound}
-	g.server = httptest.NewUnstartedServer(http.HandlerFunc(g.serve))
+	g := unstarted(connectorID)
 	g.server.Config.Protocols = new(http.Protocols)
 	g.server.Config.Protocols.SetUnencryptedHTTP2(true)
 	g.server.Start()
@@ -41,8 +42,32 @@ func New(tb testing.TB, connectorID string) *Gateway {
 	return g
 }
 
+// NewTLS is New over TLS. It asks for a client certificate, as the edge
+// gateway does, but accepts any; CA is the certificate that verifies it.
+func NewTLS(tb testing.TB, connectorID string) *Gateway {
+	tb.Helper()
+	g := unstarted(connectorID)
+	g.server.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert, MinVersion: tls.VersionTLS12}
+	g.server.EnableHTTP2 = true
+	g.server.StartTLS()
+	tb.Cleanup(g.server.Close)
+	return g
+}
+
+func unstarted(connectorID string) *Gateway {
+	g := &Gateway{connectorID: connectorID, status: http.StatusNotFound}
+	g.server = httptest.NewUnstartedServer(http.HandlerFunc(g.serve))
+	return g
+}
+
 // URL is the gateway's address, a controller URL.
 func (g *Gateway) URL() string { return g.server.URL }
+
+// CA is the PEM certificate that verifies a Gateway from NewTLS.
+func (g *Gateway) CA() string {
+	return string(pem.EncodeToMemory(
+		&pem.Block{Type: "CERTIFICATE", Bytes: g.server.Certificate().Raw}))
+}
 
 // Close stops the gateway, so fetches fail.
 func (g *Gateway) Close() { g.server.Close() }
@@ -50,10 +75,18 @@ func (g *Gateway) Close() { g.server.Close() }
 // Fetches counts the requests the gateway has had.
 func (g *Gateway) Fetches() int32 { return g.fetches.Load() }
 
-// ServeFile answers with an overrides file of these overrides.
+// ServeFile answers with an overrides file of these overrides, at revision
+// 7.
 func (g *Gateway) ServeFile(tb testing.TB, values map[string]string) {
 	tb.Helper()
-	g.ServeBody(fileJSON(tb, values))
+	g.ServeRevision(tb, 7, values)
+}
+
+// ServeRevision answers with an overrides file of these overrides, at
+// revision.
+func (g *Gateway) ServeRevision(tb testing.TB, revision int64, values map[string]string) {
+	tb.Helper()
+	g.ServeBody(fileJSON(tb, revision, values))
 }
 
 // ServeBody answers 200 with body.
@@ -94,8 +127,8 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(body))
 }
 
-// fileJSON is an overrides file of these overrides.
-func fileJSON(tb testing.TB, values map[string]string) string {
+// fileJSON is an overrides file of these overrides, at revision.
+func fileJSON(tb testing.TB, revision int64, values map[string]string) string {
 	tb.Helper()
 	type entry struct {
 		Key   string `json:"key"`
@@ -103,9 +136,9 @@ func fileJSON(tb testing.TB, values map[string]string) string {
 	}
 	file := struct {
 		SchemaVersion int     `json:"schema_version"`
-		Revision      int     `json:"revision"`
+		Revision      int64   `json:"revision"`
 		Overrides     []entry `json:"overrides"`
-	}{SchemaVersion: 1, Revision: 7, Overrides: []entry{}}
+	}{SchemaVersion: 1, Revision: revision, Overrides: []entry{}}
 	for k, v := range values {
 		file.Overrides = append(file.Overrides, entry{k, v})
 	}

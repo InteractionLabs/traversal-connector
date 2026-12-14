@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/pelletier/go-toml/v2"
 )
 
 const localRules = `version = "v1"
@@ -65,6 +68,48 @@ func TestUnmarshalText(t *testing.T) {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestMarshalText: the rules' text with a [[rules]] table appended reads as
+// the same rules plus that one, however the file spelled them.
+func TestMarshalText(t *testing.T) {
+	const added = "\n[[rules]]\nname = 'added'\ntype = 'regex'\npattern = 'x'\nhosts = ['.*']\n"
+	addedRule := Rule{Name: "added", Type: ruleTypeRegex, Pattern: "x", Hosts: []string{".*"}}
+	for name, content := range map[string]string{
+		"rules":          localRules,
+		"none":           "",
+		"explicit empty": "rules=[]",
+		"inline rules":   `rules = [{name = "token", type = "regex", pattern = 'secret'}]`,
+		"unknown fields": "owner='security'\n" + localRules,
+		// An empty field list matches no field; one left out is no filter.
+		"empty field list": localRules + "\n[[rules]]\nname = 'fields'\n" +
+			"type = 'regex-structured-data'\npattern = 'x'\nredact_fields = []\nhosts = ['.*']\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, err := compileTOML(content)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, err := r.MarshalText()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want, got RulesFile
+			if err := toml.Unmarshal([]byte(content), &want); err != nil {
+				t.Fatal(err)
+			}
+			want.Rules = append(want.Rules, addedRule)
+			if err := toml.Unmarshal(append(text, added...), &got); err != nil {
+				t.Fatalf("appended to %q: %v", text, err)
+			}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("(-want +got):\n%s", diff)
+			}
+		})
+	}
+	if text, _ := (Rules{}).MarshalText(); len(text) != 0 {
+		t.Errorf("no rules written as %q, want nothing", text)
 	}
 }
 
