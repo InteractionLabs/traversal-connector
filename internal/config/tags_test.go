@@ -7,8 +7,8 @@ import (
 )
 
 // TestSettingsTable: every setting has a key and an environment variable,
-// none shared, a default that is valid, and tags package config knows; every
-// Runtime setting is overridable.
+// none shared, a default that is valid, a show tag, and tags package config
+// knows; every Runtime setting is overridable.
 func TestSettingsTable(t *testing.T) {
 	var b built
 	keys, envs := map[string]bool{}, map[string]bool{}
@@ -45,8 +45,8 @@ func TestSettingsTable(t *testing.T) {
 				}
 			}
 		}
-		if show := f.tag.Get("show"); show != "" && show != "secret" && show != "url" {
-			t.Errorf("%s: unknown show %q", key, show)
+		if show := f.tag.Get("show"); show != "plain" && show != "secret" && show != "url" {
+			t.Errorf("%s: show must be plain, secret or url, got %q", key, show)
 		}
 		if ota := f.tag.Get("ota"); ota != "" && ota != "override" {
 			t.Errorf("%s: unknown ota %q", key, ota)

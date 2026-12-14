@@ -34,7 +34,7 @@ See `settings/settings.go` for explanations of each.
 - `min` and `max`: bounds for a number or a duration.
 - `required`: whether startup fails when it is unset.
 - `ota`: whether Traversal may override it. We should bias towards enabling ota
-- `show`: whether its value may be reported. We should bias towards reporting
+- `show`: how its value is reported. Always set it. We should bias towards reporting
 
 Don't give a new setting `invalid:"default"`; it exists only for older
 settings.
