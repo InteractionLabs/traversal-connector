@@ -9,11 +9,12 @@ import (
 
 // syncState is what sync knows of the settings' inputs.
 type syncState struct {
-	// latest are the inputs last built, applied or refused, so inputs that
-	// have not changed are not built, or warned about, again.
+	// latest are the inputs last built, applied or refused.
 	latest inputs
 	// applied are the inputs the running settings were built from.
 	applied inputs
+	// refused is whether latest were refused.
+	refused bool
 }
 
 // sync keeps the Runtime settings current until ctx is done. It reads the
@@ -35,22 +36,29 @@ func (c *Config) sync(ctx context.Context) {
 
 // apply reads the settings' inputs again and, if they changed, builds them.
 // New settings that build apply. Ones that do not are refused, and the
-// running settings stay.
+// running settings stay. Refused inputs are built again at every reread,
+// warned about only once, as build also reads files the inputs do not hold,
+// such as the TLS certificates.
 func (c *Config) apply(ctx context.Context) {
 	in := read(c.getenv)
-	if maps.Equal(in, c.syncState.latest) {
+	unchanged := maps.Equal(in, c.syncState.latest)
+	if unchanged && !c.syncState.refused {
 		return
 	}
 	c.syncState.latest = in
 	next, err := build(in)
 	if err != nil {
-		slog.WarnContext(ctx, "settings refused; keeping the running ones", "error", err)
+		if !unchanged {
+			slog.WarnContext(ctx, "settings refused; keeping the running ones", "error", err)
+		}
+		c.syncState.refused = true
 		return
 	}
 	if keys := changed(c.syncState.applied, in); len(keys) > 0 {
 		slog.InfoContext(ctx, "settings changed", "keys", keys)
 	}
 	c.syncState.applied = in
+	c.syncState.refused = false
 	c.runtime.Store(&next.runtime)
 	logWarnings(ctx, next.warnings)
 }

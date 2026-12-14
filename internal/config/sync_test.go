@@ -103,6 +103,44 @@ func TestReload_RulesFile(t *testing.T) {
 	eventually(t, "the fixed file", covers(cfg, "c.example"))
 }
 
+// TestReload_RetriesRefused: settings refused because a file build reads but
+// the inputs do not hold, such as a TLS file, was unreadable apply once the
+// file is back, though the inputs do not change again. They are warned about
+// once.
+func TestReload_RetriesRefused(t *testing.T) {
+	path, write := rulesFile(t)
+	write(rule(`a\.example`))
+	certPEM, _ := generateTestKeyPair(t)
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	writeCA := func() {
+		t.Helper()
+		if err := os.WriteFile(ca, []byte(certPEM), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeCA()
+	setEnv(t, map[string]string{
+		"REDACTION_RULES_FILE": path, "REDACTION_RELOAD_INTERVAL": "1ms",
+		"UPSTREAM_TLS_CA_FILE": ca,
+	})
+	logs := captureLogs(t)
+	cfg, err := Load(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Remove(ca); err != nil {
+		t.Fatal(err)
+	}
+	write(rule(`b\.example`))
+	eventually(t, "the refusal", func() bool { return strings.Contains(logs.String(), "refused") })
+	writeCA()
+	eventually(t, "the refused rules once the CA file is back", covers(cfg, "b.example"))
+	if n := strings.Count(logs.String(), "settings refused"); n != 1 {
+		t.Fatalf("refused settings warned %d times, want once:\n%s", n, logs.String())
+	}
+}
+
 // TestReload_LogsWarnings: rules that compile but may not be what was meant
 // are logged when they apply, without their contents.
 func TestReload_LogsWarnings(t *testing.T) {
