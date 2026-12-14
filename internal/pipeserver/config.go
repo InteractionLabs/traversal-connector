@@ -32,8 +32,9 @@ import (
 
 // New builds the pipe side from cfg, or says why the connector cannot run
 // it. Responses from hosts cfg's redaction rules cover are redacted; ready
-// answers probes (rawpipe.ProbeAuthority).
-func New(cfg *config.Config, ready http.Handler) (*Tunnels, error) {
+// answers probes (rawpipe.ProbeAuthority); restart stops the connector, when
+// Traversal asks it to restart (rawpipe.RestartMethod).
+func New(cfg *config.Config, ready http.Handler, restart func()) (*Tunnels, error) {
 	s := cfg.Static
 	verifier, trust, err := newVerifier(s)
 	if err != nil {
@@ -62,6 +63,7 @@ func New(cfg *config.Config, ready http.Handler) (*Tunnels, error) {
 		Ready:       ready,
 		MaxPipes:    s.MaxPipes,
 		Runtime:     cfg.Runtime,
+		Restart:     restart,
 	}
 	if !s.DisableTelemetry {
 		server.Describe = cfg.Describe

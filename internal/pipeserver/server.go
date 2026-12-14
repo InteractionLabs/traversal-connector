@@ -41,6 +41,10 @@ const (
 	prefaceTimeout = 15 * time.Second
 	// handshakeTimeout bounds a pipe's TLS handshake, which holds a pipe slot.
 	handshakeTimeout = 10 * time.Second
+	// restartAfter is how long a restart waits once answered, so the answer
+	// reaches the edge controller before the tunnels close: with no pipe
+	// to drain, they close at once.
+	restartAfter = time.Second
 )
 
 // h2 is the tunnel's HTTP/2 configuration. Its stream limit is the
@@ -80,7 +84,10 @@ type Server struct {
 	// a rawpipe.DescribeMethod request (config.Config.Describe). It is nil
 	// with telemetry disabled, and the request is then answered 403.
 	Describe func() []byte
-	metrics  *metrics
+	// Restart stops the connector as SIGTERM does, for a
+	// rawpipe.RestartMethod request.
+	Restart func()
+	metrics *metrics
 
 	pipes drain.Tracker
 	// requests counts the requests being forwarded now, on all pipes: what a
@@ -210,6 +217,11 @@ func (s *Server) ServeConn(nc net.Conn, drained func()) {
 				}
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write(s.Describe())
+			case rawpipe.RestartMethod:
+				slog.Info("restart requested by Traversal; stopping as on SIGTERM",
+					"in", restartAfter)
+				w.WriteHeader(http.StatusAccepted)
+				time.AfterFunc(restartAfter, s.Restart)
 			default:
 				s.serve(w, r)
 			}
