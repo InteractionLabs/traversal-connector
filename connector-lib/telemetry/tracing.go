@@ -8,6 +8,7 @@ import (
 	"net/url"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/propagation"
@@ -35,8 +36,9 @@ func InitTracing(
 	tlsConfig *tls.Config,
 	egressProxyURL *url.URL,
 	connectTo string,
+	attrs ...attribute.KeyValue,
 ) (func(context.Context) error, error) {
-	res, err := NewResource(ctx, serviceName, envName)
+	res, err := NewResource(ctx, serviceName, envName, attrs...)
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to create OTLP resource",
 			"error", err)

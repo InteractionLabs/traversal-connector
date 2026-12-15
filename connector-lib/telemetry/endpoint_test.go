@@ -240,6 +240,23 @@ func TestNewResource(t *testing.T) {
 	}
 }
 
+// TestNewResource_Extra: extra attributes, such as the service and chart
+// versions, land on the resource.
+func TestNewResource_Extra(t *testing.T) {
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
+
+	res, err := NewResource(context.Background(), "traversal-connector", "production",
+		semconv.ServiceVersionKey.String("v1.2.3"), ChartVersionKey.String("1.2.3"))
+	if err != nil {
+		t.Fatalf("NewResource() error: %v", err)
+	}
+
+	attrs := res.Attributes()
+	assertAttr(t, attrs, semconv.ServiceVersionKey, "v1.2.3")
+	assertAttr(t, attrs, ChartVersionKey, "1.2.3")
+	assertAttr(t, attrs, semconv.ServiceNameKey, "traversal-connector")
+}
+
 // TestNewResource_MergesOTELResourceAttributes verifies that custom attributes
 // injected via the OTel-standard OTEL_RESOURCE_ATTRIBUTES env var are merged
 // into the resource. This is the extensibility hook operators use to attach
