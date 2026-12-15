@@ -119,12 +119,19 @@ controllerTLS:
   caPEM: ""                # → Secret key ca.crt (optional)
   existingSecret: ""       # name of pre-existing Secret (overrides PEM fields)
 
-# ─── Upstream TLS (validating customer observability endpoints) ──────────────
+# ─── Upstream TLS (connecting to customer observability endpoints) ───────────
 upstreamTLS:
   verify: true             # UPSTREAM_TLS_VERIFY
   caPEM: ""                # → Secret key ca.crt, mounted at /etc/traversal-tls/upstream (UPSTREAM_TLS_CA_FILE)
   existingSecret: ""       # name of pre-existing Secret with key ca.crt, mounted the same way
   caFile: ""               # → UPSTREAM_TLS_CA_FILE (path in container; excludes caPEM/existingSecret)
+  # Optional client certificate for mTLS to upstream HTTPS endpoints. Read once
+  # at startup; restart the Deployment after rotating an existing Secret.
+  certPEM: ""              # → Secret key tls.crt, mounted at /etc/traversal-tls/upstream-client (UPSTREAM_TLS_CERT_FILE)
+  keyPEM: ""               # → Secret key tls.key, mounted at /etc/traversal-tls/upstream-client (UPSTREAM_TLS_KEY_FILE)
+  clientCertSecret: ""     # name of pre-existing Secret with keys tls.crt and tls.key
+  certFile: ""             # → UPSTREAM_TLS_CERT_FILE (path in container; paired with keyFile)
+  keyFile: ""              # → UPSTREAM_TLS_KEY_FILE (path in container; paired with certFile)
 
 # ─── Telemetry (OTLP) ────────────────────────────────────────────────────────
 # Telemetry is the only view Traversal has into a connector running inside your

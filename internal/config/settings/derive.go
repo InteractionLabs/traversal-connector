@@ -23,5 +23,8 @@ func Derive(s *Static) error {
 	if s.UpstreamTLSCA, err = loadUpstreamTLSCA(*s); err != nil {
 		return err
 	}
+	if err := loadUpstreamClientTLS(s); err != nil {
+		return err
+	}
 	return loadControllerTLS(s)
 }

@@ -80,6 +80,51 @@ func loadUpstreamTLSCA(s Static) (*string, error) {
 	return &ca, nil
 }
 
+// loadUpstreamClientTLS reads the optional client certificate and private key
+// for mTLS to customer systems from UPSTREAM_TLS_CERT_FILE and
+// UPSTREAM_TLS_KEY_FILE. Setting only one is rejected so a partial mTLS
+// configuration fails at startup.
+func loadUpstreamClientTLS(s *Static) error {
+	if s.UpstreamTLSCertFile == "" && s.UpstreamTLSKeyFile == "" {
+		return nil
+	}
+	if s.UpstreamTLSCertFile == "" || s.UpstreamTLSKeyFile == "" {
+		return errors.New("UPSTREAM_TLS_CERT_FILE and UPSTREAM_TLS_KEY_FILE must both be set")
+	}
+	cert, err := readPEMFile("UPSTREAM_TLS_CERT_FILE", s.UpstreamTLSCertFile)
+	if err != nil {
+		return err
+	}
+	key, err := readPEMFile("UPSTREAM_TLS_KEY_FILE", s.UpstreamTLSKeyFile)
+	if err != nil {
+		return err
+	}
+	s.UpstreamTLSCert, s.UpstreamTLSKey = cert, key
+	return nil
+}
+
+// readPEMFile reads path as raw or base64-encoded PEM, rejecting missing,
+// unreadable, or empty files without quoting file contents.
+func readPEMFile(envVar, path string) (*string, error) {
+	//nolint:gosec // G304: path is operator-set config, as UPSTREAM_TLS_CA_FILE is.
+	contents, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return nil, fmt.Errorf(
+			"read %s: %w (a Secret mounted 0440 is readable only through the pod's fsGroup)",
+			envVar,
+			err,
+		)
+	case err != nil:
+		return nil, fmt.Errorf("read %s: %w", envVar, err)
+	}
+	if strings.TrimSpace(string(contents)) == "" {
+		return nil, fmt.Errorf("%s is empty", envVar)
+	}
+	pem := filePEM(contents)
+	return &pem, nil
+}
+
 // loadControllerTLS sets s's controller mTLS material from TLS_DIR, a
 // directory in the kubernetes.io/tls Secret layout (tls.crt, tls.key and an
 // optional ca.crt), or from the legacy TLS_*_BASE64 variables. TLS_DIR keeps

@@ -53,3 +53,38 @@ func TestCheck_ErrorsHideURLs(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateUpstreamTLS(t *testing.T) {
+	certPEM, keyPEM := generateTestKeyPair(t)
+	otherCertPEM, _ := generateTestKeyPair(t)
+	const canary = "canary-private-material"
+
+	if err := validateUpstreamTLS(Static{}); err != nil {
+		t.Fatalf("unset upstream client TLS: %v", err)
+	}
+	if err := validateUpstreamTLS(Static{
+		UpstreamTLSCert: ptrTo(certPEM),
+		UpstreamTLSKey:  ptrTo(keyPEM),
+	}); err != nil {
+		t.Fatalf("valid upstream client TLS: %v", err)
+	}
+	if err := validateUpstreamTLS(Static{UpstreamTLSCert: ptrTo(certPEM)}); err == nil {
+		t.Fatal("accepted cert without key")
+	}
+	if err := validateUpstreamTLS(Static{UpstreamTLSKey: ptrTo(keyPEM)}); err == nil {
+		t.Fatal("accepted key without cert")
+	}
+	if err := validateUpstreamTLS(Static{
+		UpstreamTLSCert: ptrTo(otherCertPEM),
+		UpstreamTLSKey:  ptrTo(keyPEM),
+	}); err == nil {
+		t.Fatal("accepted mismatched cert and key")
+	}
+	err := validateUpstreamTLS(Static{
+		UpstreamTLSCert: ptrTo(certPEM),
+		UpstreamTLSKey:  ptrTo(canary),
+	})
+	if err == nil || strings.Contains(err.Error(), canary) {
+		t.Fatalf("invalid key error = %v, must fail without leaking key material", err)
+	}
+}
