@@ -101,7 +101,9 @@ Compose passes the variables above through and mounts `TLS_DIR` into the
 container. Probes are on port 8081 on the host (8080 in the container).
 
 The connector has started when it logs `traversal connector service starting`
-and the tunnels connect. `/readyz` answers 200 once a tunnel is up.
+and the tunnels connect. `/readyz` answers 200 once the first tunnel is up,
+and stays 200 if tunnels later drop; its `active_tunnels` is how many are up
+now.
 
 `http://` controller URLs are rejected when `ENV_LEVEL=production`.
 Production deployments must use `https://` and configure mTLS; see
