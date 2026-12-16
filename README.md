@@ -31,25 +31,83 @@ Installs `just` and the Go-based CLI tools the recipes depend on.
 
 ## Running locally
 
-`ENV_NAME`, `TRAVERSAL_CONTROLLER_URL`, and `TRAVERSAL_CONNECTOR_ID` are
-required; everything else has sensible defaults (see Configuration below).
-These have no defaults — startup fails if any is unset.
+The connector only does work over its tunnels to a Traversal edge controller,
+so a local run needs a real connector registered in a Traversal environment
+(dev, for example). It refuses to start without all of:
 
-**Docker Compose (containerized, hot-reload via `air`):**
+- `ENV_NAME`: any name for this environment, such as `local`.
+- `TRAVERSAL_CONTROLLER_URL`: the environment's edge controller, an
+  `https://` URL (`https://edge.dev.traversal.com` for dev). Tunnels need
+  TLS, so `http://` URLs cannot start tunnels.
+- `TRAVERSAL_CONNECTOR_ID`: the connector's ID, a lower-case UUID.
+- A client certificate and key in `TLS_DIR`, as `tls.crt` and `tls.key`. The
+  certificate carries the organization's tenant SPIFFE ID.
+- Capability trust: `TRAVERSAL_CAPABILITY_ROOTS` (the environment's capability
+  root certificate), or `TRAVERSAL_CAPABILITY_KEYS` with
+  `TRAVERSAL_CAPABILITY_ISSUER`.
+
+### 1. Create the connector and its certificate
+
+In the Traversal app for the environment, as an org admin:
+
+1. Open **Settings → Infrastructure → Connectors** and click **Add connector**.
+   The connector's ID is `TRAVERSAL_CONNECTOR_ID`.
+2. Run the `openssl` commands the dialog shows. They create the private key
+   (`traversal-connector-<id>.key`) and a CSR, which you upload. Download the
+   issued certificate (`client.crt`).
+3. Copy the dialog's **Docker** deploy command. It has the values below,
+   including `TRAVERSAL_CAPABILITY_ROOTS` and `TRAVERSAL_CAPABILITY_ISSUER`.
+
+Put the certificate and key where `TLS_DIR` can find them, outside the repo:
 
 ```bash
-TRAVERSAL_CONTROLLER_URL=http://host.docker.internal:9080 docker compose up --build
+mkdir -p ~/.traversal-connector/tls
+cp client.crt ~/.traversal-connector/tls/tls.crt
+cp traversal-connector-<id>.key ~/.traversal-connector/tls/tls.key
+chmod 600 ~/.traversal-connector/tls/tls.key
 ```
+
+### 2. Set the environment
+
+Copy the values from the deploy command:
+
+```bash
+export ENV_NAME=local
+export TRAVERSAL_CONTROLLER_URL=https://edge.dev.traversal.com
+export TRAVERSAL_CONNECTOR_ID=<connector-uuid>
+export TLS_DIR=~/.traversal-connector/tls
+export TRAVERSAL_CAPABILITY_ROOTS=<base64 from the deploy command>
+export TRAVERSAL_CAPABILITY_ISSUER=<issuer from the deploy command>
+```
+
+Telemetry export is optional in development. To send it, also copy the
+command's `OTEL_EXPORTER_OTLP_*` values.
+
+### 3. Run
 
 **Native (skip docker, fast iteration):**
 
 ```bash
-ENV_NAME=dev TRAVERSAL_CONNECTOR_ID=local-dev TRAVERSAL_CONTROLLER_URL=http://localhost:9080 go run ./cmd/connector
+go run ./cmd/connector
 ```
 
-`http://` is rejected when `ENV_LEVEL=production`. In development any
-`http://` host is accepted. Production deployments must use `https://` and
-configure mTLS, see Configuration below.
+**Docker Compose (containerized, hot-reload via `air`):**
+
+```bash
+docker compose up --build
+```
+
+Compose passes the variables above through and mounts `TLS_DIR` into the
+container. Probes are on port 8081 on the host (8080 in the container).
+
+The connector has started when it logs `traversal connector service starting`
+and the tunnels connect. `/readyz` answers 200 once the first tunnel is up,
+and stays 200 if tunnels later drop; its `active_tunnels` is how many are up
+now.
+
+`http://` controller URLs are rejected when `ENV_LEVEL=production`.
+Production deployments must use `https://` and configure mTLS; see
+Configuration below.
 
 ## Building & testing
 

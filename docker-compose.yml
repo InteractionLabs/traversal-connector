@@ -9,12 +9,21 @@ services:
     volumes:
       - .:/app
       - go-mod-cache:/go/pkg/mod
+      - ${TLS_DIR:?set TLS_DIR to the directory holding tls.crt and tls.key}:/etc/traversal-tls:ro
     ports:
       - "8081:8080"
     environment:
-      - TRAVERSAL_CONTROLLER_URL
       - ENV_NAME=${ENV_NAME:-dev}
-      - TRAVERSAL_CONNECTOR_ID=${TRAVERSAL_CONNECTOR_ID:-local-dev}
+      - TRAVERSAL_CONTROLLER_URL
+      - TRAVERSAL_CONNECTOR_ID
+      - TLS_DIR=/etc/traversal-tls
+      - TRAVERSAL_CAPABILITY_ROOTS
+      - TRAVERSAL_CAPABILITY_ISSUER
+      - TRAVERSAL_CAPABILITY_KEYS
+      - OTEL_EXPORTER_OTLP_PROTOCOL
+      - OTEL_EXPORTER_OTLP_METRICS_ENDPOINT
+      - OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+      - OTEL_EXPORTER_OTLP_LOGS_ENDPOINT
     extra_hosts:
       - "host.docker.internal:host-gateway"
     command: air -c .air.toml
