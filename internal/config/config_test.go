@@ -832,6 +832,178 @@ func TestLoad_UpstreamTLSCASources(t *testing.T) {
 	}
 }
 
+func TestLoad_UpstreamClientTLSSources(t *testing.T) {
+	certPEM, keyPEM := generateTestKeyPair(t)
+	otherCertPEM, _ := generateTestKeyPair(t)
+
+	writeFile := func(t *testing.T, name, contents string, mode os.FileMode) string {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(p, []byte(contents), mode); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return p
+	}
+
+	certFile := writeFile(t, "tls.crt", certPEM, 0o600)
+	keyFile := writeFile(t, "tls.key", keyPEM, 0o600)
+	otherCertFile := writeFile(t, "other.crt", otherCertPEM, 0o600)
+	b64CertFile := writeFile(
+		t, "b64.crt", base64.StdEncoding.EncodeToString([]byte(certPEM))+"\n", 0o600,
+	)
+	b64KeyFile := writeFile(
+		t, "b64.key", base64.StdEncoding.EncodeToString([]byte(keyPEM))+"\n", 0o600,
+	)
+	emptyFile := writeFile(t, "empty.pem", "   \n", 0o600)
+	badFile := writeFile(t, "bad.pem", "not-a-pem", 0o600)
+
+	tests := []struct {
+		name     string
+		env      map[string]string
+		wantCert *string
+		wantKey  *string
+		wantErr  string
+	}{
+		{
+			name: "unset leaves client TLS nil",
+		},
+		{
+			name: "raw PEM files are read",
+			env: map[string]string{
+				"UPSTREAM_TLS_CERT_FILE": certFile,
+				"UPSTREAM_TLS_KEY_FILE":  keyFile,
+			},
+			wantCert: ptrTo(certPEM),
+			wantKey:  ptrTo(keyPEM),
+		},
+		{
+			name: "base64-encoded PEM files are decoded",
+			env: map[string]string{
+				"UPSTREAM_TLS_CERT_FILE": b64CertFile,
+				"UPSTREAM_TLS_KEY_FILE":  b64KeyFile,
+			},
+			wantCert: ptrTo(certPEM),
+			wantKey:  ptrTo(keyPEM),
+		},
+		{
+			name:    "cert without key is rejected",
+			env:     map[string]string{"UPSTREAM_TLS_CERT_FILE": certFile},
+			wantErr: "UPSTREAM_TLS_CERT_FILE and UPSTREAM_TLS_KEY_FILE must both be set",
+		},
+		{
+			name:    "key without cert is rejected",
+			env:     map[string]string{"UPSTREAM_TLS_KEY_FILE": keyFile},
+			wantErr: "UPSTREAM_TLS_CERT_FILE and UPSTREAM_TLS_KEY_FILE must both be set",
+		},
+		{
+			name: "missing cert file is rejected",
+			env: map[string]string{
+				"UPSTREAM_TLS_CERT_FILE": certFile + ".missing",
+				"UPSTREAM_TLS_KEY_FILE":  keyFile,
+			},
+			wantErr: "read UPSTREAM_TLS_CERT_FILE",
+		},
+		{
+			name: "missing key file is rejected",
+			env: map[string]string{
+				"UPSTREAM_TLS_CERT_FILE": certFile,
+				"UPSTREAM_TLS_KEY_FILE":  keyFile + ".missing",
+			},
+			wantErr: "read UPSTREAM_TLS_KEY_FILE",
+		},
+		{
+			name: "empty cert file is rejected",
+			env: map[string]string{
+				"UPSTREAM_TLS_CERT_FILE": emptyFile,
+				"UPSTREAM_TLS_KEY_FILE":  keyFile,
+			},
+			wantErr: "UPSTREAM_TLS_CERT_FILE is empty",
+		},
+		{
+			name: "empty key file is rejected",
+			env: map[string]string{
+				"UPSTREAM_TLS_CERT_FILE": certFile,
+				"UPSTREAM_TLS_KEY_FILE":  emptyFile,
+			},
+			wantErr: "UPSTREAM_TLS_KEY_FILE is empty",
+		},
+		{
+			name: "unparseable cert is rejected at startup",
+			env: map[string]string{
+				"UPSTREAM_TLS_CERT_FILE": badFile,
+				"UPSTREAM_TLS_KEY_FILE":  keyFile,
+			},
+			wantErr: "failed to parse upstream client TLS certificate",
+		},
+		{
+			name: "mismatched cert and key are rejected at startup",
+			env: map[string]string{
+				"UPSTREAM_TLS_CERT_FILE": otherCertFile,
+				"UPSTREAM_TLS_KEY_FILE":  keyFile,
+			},
+			wantErr: "failed to parse upstream client TLS certificate",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearEnv()
+			defer clearEnv()
+			_ = os.Setenv("ENV_NAME", "test")
+			_ = os.Setenv("TRAVERSAL_CONTROLLER_URL", "http://localhost:9080")
+			_ = os.Setenv("TRAVERSAL_CONNECTOR_ID", "connector-1")
+			for k, v := range tt.env {
+				_ = os.Setenv(k, v)
+			}
+			cfg, err := Load(t.Context())
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("Load() error = %v, want containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if diff := cmp.Diff(tt.wantCert, cfg.Static.UpstreamTLSCert); diff != "" {
+				t.Fatalf("UpstreamTLSCert mismatch (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(tt.wantKey, cfg.Static.UpstreamTLSKey); diff != "" {
+				t.Fatalf("UpstreamTLSKey mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestLoad_UpstreamClientTLSUnreadableKeyNamesFSGroup(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads files regardless of mode")
+	}
+	certPEM, keyPEM := generateTestKeyPair(t)
+	dir := t.TempDir()
+	certFile := filepath.Join(dir, "tls.crt")
+	keyFile := filepath.Join(dir, "tls.key")
+	if err := os.WriteFile(certFile, []byte(certPEM), 0o600); err != nil {
+		t.Fatalf("write tls.crt: %v", err)
+	}
+	if err := os.WriteFile(keyFile, []byte(keyPEM), 0o000); err != nil {
+		t.Fatalf("write tls.key: %v", err)
+	}
+
+	clearEnv()
+	defer clearEnv()
+	_ = os.Setenv("ENV_NAME", "test")
+	_ = os.Setenv("TRAVERSAL_CONTROLLER_URL", "http://localhost:9080")
+	_ = os.Setenv("TRAVERSAL_CONNECTOR_ID", "connector-1")
+	_ = os.Setenv("UPSTREAM_TLS_CERT_FILE", certFile)
+	_ = os.Setenv("UPSTREAM_TLS_KEY_FILE", keyFile)
+
+	_, err := Load(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "fsGroup") {
+		t.Fatalf("Load() error = %v, want a permission error naming fsGroup", err)
+	}
+}
+
 func TestLoad_TLSDirSources(t *testing.T) {
 	certPEM, keyPEM := generateTestKeyPair(t)
 	otherCertPEM, _ := generateTestKeyPair(t)

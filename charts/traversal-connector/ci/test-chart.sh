@@ -79,6 +79,47 @@ assert_not_contains "$tmp_dir/upstream-file.yaml" 'UPSTREAM_TLS_CA_BASE64'
 assert_not_contains "$tmp_dir/upstream-file.yaml" 'name: upstream-file-traversal-connector-upstream-tls'
 assert_not_contains "$tmp_dir/upstream-file.yaml" 'name: upstream-tls'
 assert_not_contains "$tmp_dir/direct.yaml" 'UPSTREAM_TLS_CA_FILE'
+assert_not_contains "$tmp_dir/direct.yaml" 'UPSTREAM_TLS_CERT_FILE'
+assert_not_contains "$tmp_dir/direct.yaml" 'UPSTREAM_TLS_KEY_FILE'
+assert_not_contains "$tmp_dir/direct.yaml" 'name: upstream-client-tls'
+
+render upstream-client-inline "$fixtures/direct-export-values.yaml" \
+  --set-string upstreamTLS.certPEM=synthetic-upstream-cert \
+  --set-string upstreamTLS.keyPEM=synthetic-upstream-key
+assert_contains "$tmp_dir/upstream-client-inline.yaml" $'  name: upstream-client-inline-traversal-connector-upstream-client-tls\n'
+assert_contains "$tmp_dir/upstream-client-inline.yaml" '  tls.crt: c3ludGhldGljLXVwc3RyZWFtLWNlcnQ='
+assert_contains "$tmp_dir/upstream-client-inline.yaml" '  tls.key: c3ludGhldGljLXVwc3RyZWFtLWtleQ=='
+assert_contains "$tmp_dir/upstream-client-inline.yaml" 'checksum/upstream-client-tls:'
+assert_contains "$tmp_dir/upstream-client-inline.yaml" $'            - name: UPSTREAM_TLS_CERT_FILE\n              value: "/etc/traversal-tls/upstream-client/tls.crt"'
+assert_contains "$tmp_dir/upstream-client-inline.yaml" $'            - name: UPSTREAM_TLS_KEY_FILE\n              value: "/etc/traversal-tls/upstream-client/tls.key"'
+assert_contains "$tmp_dir/upstream-client-inline.yaml" $'            - name: upstream-client-tls\n              mountPath: /etc/traversal-tls/upstream-client\n              readOnly: true'
+assert_contains "$tmp_dir/upstream-client-inline.yaml" $'        - name: upstream-client-tls\n          secret:\n            secretName: "upstream-client-inline-traversal-connector-upstream-client-tls"\n            defaultMode: 0440\n            items:\n              - key: tls.crt\n                path: tls.crt\n              - key: tls.key\n                path: tls.key'
+
+render upstream-client-inline-two "$fixtures/direct-export-values.yaml" \
+  --set-string upstreamTLS.certPEM=synthetic-upstream-cert-two \
+  --set-string upstreamTLS.keyPEM=synthetic-upstream-key
+c1=$(grep 'checksum/upstream-client-tls:' "$tmp_dir/upstream-client-inline.yaml")
+c2=$(grep 'checksum/upstream-client-tls:' "$tmp_dir/upstream-client-inline-two.yaml")
+[[ "$c1" != "$c2" ]] || fail "checksum/upstream-client-tls did not change when inline client cert changed"
+
+render upstream-client-secret "$fixtures/direct-export-values.yaml" \
+  --set-string upstreamTLS.existingSecret=supplied-upstream-ca \
+  --set-string upstreamTLS.clientCertSecret=supplied-upstream-client
+assert_contains "$tmp_dir/upstream-client-secret.yaml" $'            - name: UPSTREAM_TLS_CA_FILE\n              value: "/etc/traversal-tls/upstream/ca.crt"'
+assert_contains "$tmp_dir/upstream-client-secret.yaml" $'            - name: UPSTREAM_TLS_CERT_FILE\n              value: "/etc/traversal-tls/upstream-client/tls.crt"'
+assert_contains "$tmp_dir/upstream-client-secret.yaml" $'            - name: UPSTREAM_TLS_KEY_FILE\n              value: "/etc/traversal-tls/upstream-client/tls.key"'
+assert_contains "$tmp_dir/upstream-client-secret.yaml" $'            secretName: "supplied-upstream-ca"'
+assert_contains "$tmp_dir/upstream-client-secret.yaml" $'            secretName: "supplied-upstream-client"'
+assert_not_contains "$tmp_dir/upstream-client-secret.yaml" 'checksum/upstream-client-tls:'
+assert_not_contains "$tmp_dir/upstream-client-secret.yaml" 'name: upstream-client-secret-traversal-connector-upstream-client-tls'
+
+render upstream-client-files "$fixtures/direct-export-values.yaml" \
+  --set-string upstreamTLS.certFile=/vault/secrets/upstream.crt \
+  --set-string upstreamTLS.keyFile=/vault/secrets/upstream.key
+assert_contains "$tmp_dir/upstream-client-files.yaml" $'            - name: UPSTREAM_TLS_CERT_FILE\n              value: "/vault/secrets/upstream.crt"'
+assert_contains "$tmp_dir/upstream-client-files.yaml" $'            - name: UPSTREAM_TLS_KEY_FILE\n              value: "/vault/secrets/upstream.key"'
+assert_not_contains "$tmp_dir/upstream-client-files.yaml" 'name: upstream-client-tls'
+assert_not_contains "$tmp_dir/upstream-client-files.yaml" 'name: upstream-client-files-traversal-connector-upstream-client-tls'
 
 render sidecar "$fixtures/sidecar-values.yaml"
 assert_contains "$tmp_dir/sidecar.yaml" 'name: telemetry-sidecar'
@@ -277,7 +318,7 @@ assert_contains "$tmp_dir/tls-b64.yaml" "tls.key: $(printf -- '-----BEGIN PRIVAT
 assert_contains "$tmp_dir/tls-b64.yaml" "ca.crt: $(printf -- '-----BEGIN CERTIFICATE-----\ny\n' | base64)"
 assert_contains "$tmp_dir/controller-tls-inline.yaml" $'            secretName: "controller-tls-inline-traversal-connector-controller-tls"'
 assert_not_contains "$tmp_dir/direct.yaml" 'name: upstream-tls'
-for scenario in direct sidecar disabled controller-tls-inline upstream-inline upstream-existing; do
+for scenario in direct sidecar disabled controller-tls-inline upstream-inline upstream-existing upstream-client-inline upstream-client-secret upstream-client-files; do
   for name in TLS_CERT_BASE64 TLS_KEY_BASE64 TLS_CA_BASE64 UPSTREAM_TLS_CA_BASE64 OTLP_TLS_CERT_PEM OTLP_TLS_KEY_PEM; do
     assert_not_contains "$tmp_dir/$scenario.yaml" "$name"
   done
@@ -329,6 +370,13 @@ assert_render_fails proxy-tunnels-connect-to 'proxyURL cannot be combined with p
 
 assert_render_fails upstream-file-and-pem 'upstreamTLS.caFile cannot be combined' "${common[@]}" --set-string upstreamTLS.caFile=/ca.crt --set-string upstreamTLS.caPEM=pem
 assert_render_fails upstream-file-and-secret 'upstreamTLS.caFile cannot be combined' "${common[@]}" --set-string upstreamTLS.caFile=/ca.crt --set-string upstreamTLS.existingSecret=supplied-upstream-ca
+assert_render_fails upstream-client-cert-only 'upstreamTLS.certPEM and upstreamTLS.keyPEM must both be set' "${common[@]}" --set-string upstreamTLS.certPEM=cert
+assert_render_fails upstream-client-key-only 'upstreamTLS.certPEM and upstreamTLS.keyPEM must both be set' "${common[@]}" --set-string upstreamTLS.keyPEM=key
+assert_render_fails upstream-client-certfile-only 'upstreamTLS.certFile and upstreamTLS.keyFile must both be set' "${common[@]}" --set-string upstreamTLS.certFile=/tls.crt
+assert_render_fails upstream-client-keyfile-only 'upstreamTLS.certFile and upstreamTLS.keyFile must both be set' "${common[@]}" --set-string upstreamTLS.keyFile=/tls.key
+assert_render_fails upstream-client-secret-and-pem 'upstreamTLS.clientCertSecret cannot be combined' "${common[@]}" --set-string upstreamTLS.clientCertSecret=supplied-client --set-string upstreamTLS.certPEM=cert --set-string upstreamTLS.keyPEM=key
+assert_render_fails upstream-client-file-and-pem 'upstreamTLS.certFile and upstreamTLS.keyFile cannot be combined' "${common[@]}" --set-string upstreamTLS.certFile=/tls.crt --set-string upstreamTLS.keyFile=/tls.key --set-string upstreamTLS.certPEM=cert --set-string upstreamTLS.keyPEM=key
+assert_render_fails upstream-client-file-and-secret 'upstreamTLS.certFile and upstreamTLS.keyFile cannot be combined' "${common[@]}" --set-string upstreamTLS.certFile=/tls.crt --set-string upstreamTLS.keyFile=/tls.key --set-string upstreamTLS.clientCertSecret=supplied-client
 
 local_values=(-f "$fixtures/direct-export-values.yaml" --set redaction.enabled=true)
 for source in rulesContent existingConfigMap existingSecret; do

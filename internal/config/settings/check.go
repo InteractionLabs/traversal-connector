@@ -47,10 +47,31 @@ func checkStatic(s Static) error {
 	if err := validateControllerConnection(s); err != nil {
 		return err
 	}
+	if err := validateUpstreamTLS(s); err != nil {
+		return err
+	}
 	if err := checkOverridesID(s); err != nil {
 		return err
 	}
 	return checkTelemetry(s)
+}
+
+// validateUpstreamTLS validates the optional upstream client certificate and
+// private key so malformed or mismatched pairs fail at startup rather than on
+// the first upstream request.
+func validateUpstreamTLS(cfg Static) error {
+	if cfg.UpstreamTLSCert == nil && cfg.UpstreamTLSKey == nil {
+		return nil
+	}
+	if cfg.UpstreamTLSCert == nil || cfg.UpstreamTLSKey == nil {
+		return errors.New("UPSTREAM_TLS_CERT_FILE and UPSTREAM_TLS_KEY_FILE must both be set")
+	}
+	if _, err := tls.X509KeyPair(
+		[]byte(*cfg.UpstreamTLSCert), []byte(*cfg.UpstreamTLSKey),
+	); err != nil {
+		return fmt.Errorf("failed to parse upstream client TLS certificate: %w", err)
+	}
+	return nil
 }
 
 // checkOverridesID requires, with config overrides on, a connector ID that

@@ -1,9 +1,14 @@
 {{- $controllerSecret := default (printf "%s-controller-tls" (include "traversal-connector.fullname" .)) .Values.controllerTLS.existingSecret -}}
 {{- $upstreamSecret  := default (printf "%s-upstream-tls"  (include "traversal-connector.fullname" .)) .Values.upstreamTLS.existingSecret -}}
+{{- $upstreamClientSecret := default (printf "%s-upstream-client-tls" (include "traversal-connector.fullname" .)) .Values.upstreamTLS.clientCertSecret -}}
 {{- $hasControllerTLS := or .Values.controllerTLS.existingSecret .Values.controllerTLS.certPEM .Values.controllerTLS.keyPEM .Values.controllerTLS.caPEM -}}
 {{- $hasUpstreamTLS  := or .Values.upstreamTLS.existingSecret  .Values.upstreamTLS.caPEM -}}
+{{- $hasUpstreamInlineClient := or .Values.upstreamTLS.certPEM .Values.upstreamTLS.keyPEM -}}
+{{- $hasUpstreamClientSecret := or .Values.upstreamTLS.clientCertSecret $hasUpstreamInlineClient -}}
+{{- $hasUpstreamClientFiles  := or .Values.upstreamTLS.certFile .Values.upstreamTLS.keyFile -}}
 {{- $controllerTLSDir := include "traversal-connector.controllerTLSDir" . -}}
 {{- $upstreamTLSDir := "/etc/traversal-tls/upstream" -}}
+{{- $upstreamClientTLSDir := "/etc/traversal-tls/upstream-client" -}}
 {{- $redactionEnabled := include "traversal-connector.redactionEnabled" . -}}
 {{- if not (kindIs "bool" .Values.configUpdates.enabled) -}}
 {{- fail "configUpdates.enabled must be a boolean" -}}
@@ -40,6 +45,18 @@
 {{- end -}}
 {{- if and .Values.upstreamTLS.caFile $hasUpstreamTLS }}
 {{- fail "upstreamTLS.caFile cannot be combined with upstreamTLS.caPEM or upstreamTLS.existingSecret; set only one CA source." }}
+{{- end }}
+{{- if and $hasUpstreamInlineClient (not (and .Values.upstreamTLS.certPEM .Values.upstreamTLS.keyPEM)) }}
+{{- fail "upstreamTLS.certPEM and upstreamTLS.keyPEM must both be set." }}
+{{- end }}
+{{- if and $hasUpstreamClientFiles (not (and .Values.upstreamTLS.certFile .Values.upstreamTLS.keyFile)) }}
+{{- fail "upstreamTLS.certFile and upstreamTLS.keyFile must both be set." }}
+{{- end }}
+{{- if and .Values.upstreamTLS.clientCertSecret $hasUpstreamInlineClient }}
+{{- fail "upstreamTLS.clientCertSecret cannot be combined with upstreamTLS.certPEM or upstreamTLS.keyPEM; set only one client certificate source." }}
+{{- end }}
+{{- if and $hasUpstreamClientFiles $hasUpstreamClientSecret }}
+{{- fail "upstreamTLS.certFile and upstreamTLS.keyFile cannot be combined with upstreamTLS.certPEM, upstreamTLS.keyPEM, or upstreamTLS.clientCertSecret; set only one client certificate source." }}
 {{- end }}
 {{- if $telemetryEnabled }}
 {{- include "traversal-connector.validateConnectTo" (dict "name" "otel.connectTo" "address" .Values.otel.connectTo) -}}
@@ -150,10 +167,15 @@ spec:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- if or .Values.podAnnotations (and (not .Values.controllerTLS.existingSecret) $hasControllerTLS) }}
+      {{- $hasInlineControllerTLS := and (not .Values.controllerTLS.existingSecret) $hasControllerTLS }}
+      {{- $hasInlineUpstreamClientTLS := and (not .Values.upstreamTLS.clientCertSecret) $hasUpstreamInlineClient }}
+      {{- if or .Values.podAnnotations $hasInlineControllerTLS $hasInlineUpstreamClientTLS }}
       annotations:
-        {{- if and (not .Values.controllerTLS.existingSecret) $hasControllerTLS }}
+        {{- if $hasInlineControllerTLS }}
         checksum/controller-tls: {{ printf "%s\n---KEY---\n%s\n---CA---\n%s" .Values.controllerTLS.certPEM .Values.controllerTLS.keyPEM .Values.controllerTLS.caPEM | sha256sum | quote }}
+        {{- end }}
+        {{- if $hasInlineUpstreamClientTLS }}
+        checksum/upstream-client-tls: {{ printf "%s\n---KEY---\n%s" .Values.upstreamTLS.certPEM .Values.upstreamTLS.keyPEM | sha256sum | quote }}
         {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -305,6 +327,18 @@ spec:
             - name: UPSTREAM_TLS_CA_FILE
               value: {{ . | quote }}
             {{- end }}
+            {{- if $hasUpstreamClientSecret }}
+            - name: UPSTREAM_TLS_CERT_FILE
+              value: {{ printf "%s/tls.crt" $upstreamClientTLSDir | quote }}
+            - name: UPSTREAM_TLS_KEY_FILE
+              value: {{ printf "%s/tls.key" $upstreamClientTLSDir | quote }}
+            {{- end }}
+            {{- if $hasUpstreamClientFiles }}
+            - name: UPSTREAM_TLS_CERT_FILE
+              value: {{ .Values.upstreamTLS.certFile | quote }}
+            - name: UPSTREAM_TLS_KEY_FILE
+              value: {{ .Values.upstreamTLS.keyFile | quote }}
+            {{- end }}
             {{- if .Values.configUpdates.enabled }}
             - name: TRAVERSAL_CONFIG_ENABLED
               value: "true"
@@ -359,6 +393,11 @@ spec:
             {{- if $hasUpstreamTLS }}
             - name: upstream-tls
               mountPath: {{ $upstreamTLSDir }}
+              readOnly: true
+            {{- end }}
+            {{- if $hasUpstreamClientSecret }}
+            - name: upstream-client-tls
+              mountPath: {{ $upstreamClientTLSDir }}
               readOnly: true
             {{- end }}
           resources:
@@ -539,6 +578,20 @@ spec:
             items:
               - key: ca.crt
                 path: ca.crt
+        {{- end }}
+        {{- if $hasUpstreamClientSecret }}
+        {{- /* Not optional: an upstream client certificate has no fallback, so a
+               missing Secret or key holds the pod at FailedMount instead of starting
+               a connector that cannot authenticate to its upstreams. */}}
+        - name: upstream-client-tls
+          secret:
+            secretName: {{ $upstreamClientSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
         {{- end }}
         {{- if $sidecarEnabled }}
         - name: telemetry-sidecar-tmp

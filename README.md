@@ -330,13 +330,19 @@ variable fails at startup. The `TLS_*_BASE64` variables accept either raw PEM
 
 ### Upstream TLS (HTTPS to internal services)
 
-The connector verifies upstream TLS certificates by default. Tune via:
+The connector verifies upstream TLS certificates by default, and can optionally
+present a connector-wide client certificate for mTLS to internal HTTPS services
+that authenticate callers at the TLS layer. The upstream client certificate is
+separate from the control-plane certificate (`TLS_DIR`) and is read once at
+startup. Tune via:
 
 | Variable | Default | Description |
 |---|---|---|
 | `UPSTREAM_TLS_VERIFY` | `true` | Verify TLS certificates when calling upstream HTTPS services. Set to `false` to accept self-signed. |
 | `UPSTREAM_TLS_CA_BASE64` | (none) | CA certificate (raw PEM or base64-encoded) for validating upstream certificates. When set, this CA is added to the connector container's system trust store. The connector does not inherit trust from the Kubernetes node. |
 | `UPSTREAM_TLS_CA_FILE` | (none) | Path to a PEM CA certificate file (e.g. a mounted Secret or ConfigMap), used the same way as `UPSTREAM_TLS_CA_BASE64`. Mutually exclusive with `UPSTREAM_TLS_CA_BASE64`: setting both fails at startup. |
+| `UPSTREAM_TLS_CERT_FILE` | (none) | Path to a PEM client certificate file (raw or base64-encoded PEM) presented for mTLS to upstream HTTPS services. Must be paired with `UPSTREAM_TLS_KEY_FILE`. |
+| `UPSTREAM_TLS_KEY_FILE` | (none) | Path to the matching PEM client private key file for upstream mTLS. Must be paired with `UPSTREAM_TLS_CERT_FILE`. |
 
 Examples:
 
@@ -354,6 +360,12 @@ UPSTREAM_TLS_CA_BASE64="LS0tLS1CRUdJTi..."
 # Or read the internal CA from a mounted file instead (not both).
 UPSTREAM_TLS_VERIFY=true
 UPSTREAM_TLS_CA_FILE=/etc/traversal-tls/upstream/ca.crt
+
+# Present a client certificate for mTLS to upstream HTTPS services.
+UPSTREAM_TLS_VERIFY=true
+UPSTREAM_TLS_CA_FILE=/etc/traversal-tls/upstream/ca.crt
+UPSTREAM_TLS_CERT_FILE=/etc/traversal-tls/upstream-client/tls.crt
+UPSTREAM_TLS_KEY_FILE=/etc/traversal-tls/upstream-client/tls.key
 ```
 
 ### Tunnels, pipes and the dial policy

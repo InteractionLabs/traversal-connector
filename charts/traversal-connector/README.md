@@ -123,8 +123,14 @@ mounted at `/etc/traversal-tls/controller`, and the connector and sidecar read
 it only at startup. Inline certificate changes update the pod-template checksum
 automatically.
 
-Since chart 0.10.3 the controller key, certificate and CA, and the upstream CA,
-are mounted as files rather than passed through environment variables. The
+The same startup-read and restart behavior applies to optional upstream mTLS
+client certificates (`upstreamTLS.clientCertSecret`, mounted at
+`/etc/traversal-tls/upstream-client`, or `upstreamTLS.certFile` / `keyFile`).
+Inline `upstreamTLS.certPEM` and `keyPEM` updates roll pods automatically via a
+pod-template checksum.
+
+Since chart 0.10.3 the controller key, certificate and CA, and the upstream TLS
+files, are mounted as files rather than passed through environment variables. The
 chart sets `TLS_DIR`, which connector images before v0.10.3 do not read, so do
 not pin `image.tag` below v0.10.3 with this chart; the chart refuses to render
 an older release tag. The mounts are mode 0440 and readable through the pod's

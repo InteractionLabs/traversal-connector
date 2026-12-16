@@ -109,8 +109,9 @@ func (c *Client) limited() *Client {
 	return &l
 }
 
-// trust is the customer's: UPSTREAM_TLS_VERIFY, and UPSTREAM_TLS_CA_BASE64 or
-// UPSTREAM_TLS_CA_FILE beside the system roots.
+// trust is the customer's: UPSTREAM_TLS_VERIFY, UPSTREAM_TLS_CA_BASE64 or
+// UPSTREAM_TLS_CA_FILE beside the system roots, and the optional client
+// certificate from UPSTREAM_TLS_CERT_FILE and UPSTREAM_TLS_KEY_FILE.
 func trust(cfg settings.Static) (*tls.Config, error) {
 	tlsCfg := &tls.Config{
 		MinVersion:         tls.VersionTLS12,
@@ -121,6 +122,16 @@ func trust(cfg settings.Static) (*tls.Config, error) {
 		if tlsCfg.RootCAs, err = settings.SystemPoolWith(*cfg.UpstreamTLSCA, "upstream"); err != nil {
 			return nil, err
 		}
+	}
+	if cfg.UpstreamTLSCert != nil || cfg.UpstreamTLSKey != nil {
+		if cfg.UpstreamTLSCert == nil || cfg.UpstreamTLSKey == nil {
+			return nil, errors.New("upstream client TLS requires both certificate and key")
+		}
+		cert, err := tls.X509KeyPair([]byte(*cfg.UpstreamTLSCert), []byte(*cfg.UpstreamTLSKey))
+		if err != nil {
+			return nil, fmt.Errorf("parse upstream client TLS certificate: %w", err)
+		}
+		tlsCfg.Certificates = []tls.Certificate{cert}
 	}
 	return tlsCfg, nil
 }

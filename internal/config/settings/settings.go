@@ -130,6 +130,13 @@ type Static struct {
 	// UpstreamTLSCA is that PEM content, added to the system trust store; nil
 	// when unset.
 	UpstreamTLSCA *string
+	// UpstreamTLSCertFile and UpstreamTLSKeyFile name the PEM client
+	// certificate and private key presented for mTLS to customer systems.
+	// Both must be set together, or neither.
+	UpstreamTLSCertFile string `key:"upstreamTLS.certFile" env:"UPSTREAM_TLS_CERT_FILE"                                                           show:"plain"`
+	UpstreamTLSKeyFile  string `key:"upstreamTLS.keyFile"  env:"UPSTREAM_TLS_KEY_FILE"                                                            show:"plain"`
+	// UpstreamTLSCert and UpstreamTLSKey are that PEM content; nil when unset.
+	UpstreamTLSCert, UpstreamTLSKey *string
 
 	// Tunnels and pipes.
 
