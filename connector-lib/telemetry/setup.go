@@ -12,6 +12,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // Config says where a service's telemetry goes. An empty endpoint disables
@@ -35,6 +37,10 @@ type Config struct {
 	// Fallback handles logs when LogsEndpoint is empty. Nil is JSON on
 	// stdout.
 	Fallback slog.Handler
+	// Attributes, such as service.version, are added to every signal's
+	// resource and to every log record, on stdout and over OTLP alike, so a
+	// log line names the build that wrote it wherever it ends up.
+	Attributes []attribute.KeyValue
 }
 
 // Setup starts the exporters cfg names and installs them as the global
@@ -50,18 +56,18 @@ func Setup(ctx context.Context, cfg Config) (flush func(timeout time.Duration), 
 		if handler == nil {
 			handler = slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{AddSource: true})
 		}
-		slog.SetDefault(slog.New(handler))
+		slog.SetDefault(slog.New(handler.WithAttrs(slogAttrs(cfg.Attributes))))
 	} else {
 		logger, shutdown, logErr := InitLogging(ctx, cfg.ServiceName, cfg.LogsEndpoint,
-			cfg.Protocol, cfg.Env, cfg.TLS, cfg.EgressProxy, cfg.ConnectTo)
+			cfg.Protocol, cfg.Env, cfg.TLS, cfg.EgressProxy, cfg.ConnectTo, cfg.Attributes...)
 		if logErr != nil {
 			return flush, logErr
 		}
 		shutdowns = append(shutdowns, shutdown)
-		slog.SetDefault(logger)
+		slog.SetDefault(slog.New(logger.Handler().WithAttrs(slogAttrs(cfg.Attributes))))
 	}
 	shutdown, err := InitMetrics(ctx, cfg.ServiceName, cfg.MetricsEndpoint, cfg.Protocol,
-		cfg.Env, cfg.TLS, cfg.EgressProxy, cfg.ConnectTo)
+		cfg.Env, cfg.TLS, cfg.EgressProxy, cfg.ConnectTo, cfg.Attributes...)
 	if err != nil {
 		return flush, err
 	}
@@ -72,7 +78,7 @@ func Setup(ctx context.Context, cfg Config) (flush func(timeout time.Duration), 
 		return flush, err
 	}
 	shutdown, err = InitTracing(ctx, cfg.ServiceName, cfg.TracesEndpoint, cfg.Protocol,
-		cfg.Env, cfg.TLS, cfg.EgressProxy, cfg.ConnectTo)
+		cfg.Env, cfg.TLS, cfg.EgressProxy, cfg.ConnectTo, cfg.Attributes...)
 	if err != nil {
 		return flush, err
 	}

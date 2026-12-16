@@ -12,6 +12,9 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
+
 	"github.com/InteractionLabs/traversal-connector/connector-lib/logging"
 	"github.com/InteractionLabs/traversal-connector/connector-lib/telemetry"
 	"github.com/InteractionLabs/traversal-connector/internal/client"
@@ -92,6 +95,7 @@ func main() {
 	slog.InfoContext(ctx, "traversal connector service starting",
 		"version", version.Version,
 		"commit", version.Commit,
+		"chart_version", cfg.Static.ChartVersion,
 		"controller_logical_url", config.WithoutCredentials(cfg.Static.TraversalControllerURL),
 		"controller_logical_authority", logicalAuthority(cfg.Static.TraversalControllerURL),
 		"controller_effective_address", effectiveAddress(
@@ -130,8 +134,19 @@ func setupTelemetry(cfg settings.Static, otlpTLS *tls.Config) (flush func(), err
 		EgressProxy: parseOTLPEgressProxyURL(cfg.EgressProxyURL),
 		ConnectTo:   cfg.OTLPConnectTo,
 		Fallback:    localLogs,
+		Attributes:  versionAttributes(cfg),
 	})
 	return func() { flushTelemetry(shutdownContextTimeout) }, err
+}
+
+// versionAttributes are the connector's release and, when the chart set it,
+// the chart's version, for every signal and log line.
+func versionAttributes(cfg settings.Static) []attribute.KeyValue {
+	attrs := []attribute.KeyValue{semconv.ServiceVersionKey.String(version.Version)}
+	if cfg.ChartVersion != "" {
+		attrs = append(attrs, telemetry.ChartVersionKey.String(cfg.ChartVersion))
+	}
+	return attrs
 }
 
 // serveProbes serves /healthz and /readyz on HTTP_PORT, and returns what

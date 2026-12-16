@@ -561,6 +561,7 @@ the connector refuses to start without it.
 | Variable | Default | Description |
 |---|---|---|
 | `OTEL_SERVICE_NAME` | `traversal-connector` | Service name reported on all signals. |
+| `TRAVERSAL_CHART_VERSION` | (none) | Version of the Helm chart that deployed the connector; the chart sets it. Reported as `helm.chart.version` on all signals and log lines. |
 | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | (required) | OTLP endpoint for metrics. Must be an `https://` URL. |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | (required) | OTLP endpoint for traces. Must be an `https://` URL. |
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | (required) | OTLP endpoint for logs. Must be an `https://` URL. Logs also always go to stdout. |
@@ -610,6 +611,10 @@ Note what the first exemption means in practice. `ENV_LEVEL` defaults to
 custom image gets no telemetry enforcement at all until `ENV_LEVEL` says
 otherwise. This mirrors the exemption that allows an `http://`
 `TRAVERSAL_CONTROLLER_URL` in development.
+
+Every signal's resource, and every log line on stdout and over OTLP, carries
+`service.version`, the connector's release, and, when the chart deployed it,
+`helm.chart.version`, the chart's version.
 
 The connector also reads the OTel-standard
 [`OTEL_RESOURCE_ATTRIBUTES`](https://opentelemetry.io/docs/specs/otel/resource/sdk/#specifying-resource-information-via-an-environment-variable)
