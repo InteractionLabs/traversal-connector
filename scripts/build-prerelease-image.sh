@@ -14,6 +14,7 @@ Usage:
   scripts/build-prerelease-image.sh local [--repository REPOSITORY] [--tag TAG]
   scripts/build-prerelease-image.sh push  [--ecr-repository NAME] [--profile PROFILE]
                                            [--region REGION] [--tag TAG]
+                                           [--depot-project ID]
                                            [--metadata-output FILE]
 
 Modes:
@@ -55,6 +56,8 @@ ecr_repository=traversal-connector
 profile=
 region=
 tag=
+depot_project=
+depot_project_set=false
 metadata_output=
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -85,6 +88,13 @@ while [[ $# -gt 0 ]]; do
     --tag)
       [[ $# -ge 2 ]] || die "--tag requires a value"
       tag=$2
+      shift 2
+      ;;
+    --depot-project)
+      [[ "$mode" == push ]] || die "--depot-project is only valid in push mode"
+      [[ $# -ge 2 ]] || die "--depot-project requires a value"
+      depot_project=$2
+      depot_project_set=true
       shift 2
       ;;
     --metadata-output)
@@ -133,6 +143,10 @@ fi
 
 command -v aws >/dev/null 2>&1 || die "aws is required for push mode"
 command -v jq >/dev/null 2>&1 || die "jq is required for push mode"
+if [[ "$depot_project_set" == true ]]; then
+  [[ "$depot_project" =~ ^[a-z0-9]{6,32}$ ]] || die "invalid Depot project ID: $depot_project"
+  command -v depot >/dev/null 2>&1 || die "depot is required when --depot-project is set"
+fi
 [[ ${#ecr_repository} -ge 2 && ${#ecr_repository} -le 256 ]] ||
   die "ECR repository name must be between 2 and 256 characters"
 [[ "$ecr_repository" =~ ^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$ ]] ||
@@ -204,12 +218,21 @@ if ! aws ecr get-login-password "${aws_args[@]}" |
   die "ECR Docker login failed"
 fi
 
-docker buildx build \
+build_cmd=(docker buildx build)
+if [[ "$depot_project_set" == true ]]; then
+  build_cmd=(depot build --project "$depot_project")
+fi
+
+source_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-InteractionLabs/traversal-connector}"
+
+"${build_cmd[@]}" \
   --platform linux/amd64,linux/arm64 \
   --target production \
   --sbom=true \
   --provenance=mode=max \
   --push \
+  --label "org.opencontainers.image.source=${source_url}" \
+  --label "org.opencontainers.image.revision=${commit}" \
   --build-arg "VERSION=$tag" \
   --build-arg "COMMIT=$commit" \
   --tag "$image_ref" \

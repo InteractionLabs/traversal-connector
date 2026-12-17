@@ -129,44 +129,119 @@ jobs:
     runs-on: [ubuntu-latest]
     permissions:
       contents: read
+      id-token: write
     outputs:
       digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: docker/setup-qemu-action@1f40c72289eff860ee54a304f1438e3cff362e0a # v4
-
-      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4
+      - uses: depot/setup-action@91bc8495a33ebfc504ffc89e5674379ccf23c29c # v1.7.2
         with:
-          # Pull public base images (golang, alpine) anonymously via a
-          # pull-through mirror. The scoped DOCKERHUB_TOKEN can push to our
-          # repo but lacks pull scope on library/* images, so without this
-          # buildkit's authenticated base-image pulls fail with 401.
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
+          version: '2.103.44'
+
+      # Pull the public Go builder base image anonymously via mirror.gcr.io.
+      # The scoped DOCKERHUB_TOKEN can push to our repo but lacks pull scope on
+      # library/* images, so authenticated docker.io pulls fail with 401.
+      - name: Resolve mirrored Go builder image
+        id: go-image
+        run: |
+          set -euo pipefail
+          go_image=$(sed -n 's/^ARG GO_IMAGE=//p' Dockerfile | head -n1)
+          [[ "$go_image" == golang:*@sha256:* ]] || {
+            echo "::error::Expected 'ARG GO_IMAGE=golang:<tag>@sha256:<digest>' in Dockerfile, found '$go_image'" >&2
+            exit 1
+          }
+          echo "ref=mirror.gcr.io/library/${go_image}" >> "$GITHUB_OUTPUT"
 
       - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
         with:
           username: traversalext
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+      - name: Build and stage multi-arch image by digest
         id: build
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          target: production
-          # Compiled into the binary, which reports them.
-          build-args: |
-            VERSION=${{ needs.prepare.outputs.version }}
-            COMMIT=${{ github.sha }}
-          push: true
-          sbom: true
-          provenance: mode=max
-          # Push an untagged manifest by digest. The version tag is attached only
-          # after this exact digest has passed scanning and signing.
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+        env:
+          DEPOT_PROJECT_ID: ${{ vars.DEPOT_PROJECT_ID }}
+          GO_IMAGE: ${{ steps.go-image.outputs.ref }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          COMMIT: ${{ github.sha }}
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ -n "$DEPOT_PROJECT_ID" ]] || {
+            echo "::error::DEPOT_PROJECT_ID repository variable is empty" >&2
+            exit 1
+          }
+
+          work_dir=$(mktemp -d)
+          trap 'rm -rf "$work_dir"' EXIT
+          image="${REGISTRY}/${IMAGE}"
+
+          # Build each architecture on a single Depot node so BuildKit's native
+          # push-by-digest=true exporter pushes untagged manifests without Buildx's
+          # multi-node combiner writing a :latest tag before signing.
+          build_arch() {
+            local arch=$1
+            depot build \
+              --project "$DEPOT_PROJECT_ID" \
+              --platform "linux/${arch}" \
+              --target production \
+              --build-arg "GO_IMAGE=${GO_IMAGE}" \
+              --build-arg "VERSION=${VERSION}" \
+              --build-arg "COMMIT=${COMMIT}" \
+              --label "org.opencontainers.image.source=${SOURCE_URL}" \
+              --label "org.opencontainers.image.revision=${COMMIT}" \
+              --sbom=true \
+              --provenance=mode=max \
+              --output "type=image,name=${image},push-by-digest=true,name-canonical=true,push=true" \
+              --metadata-file "$work_dir/${arch}.json" \
+              .
+          }
+
+          build_arch amd64 &
+          pid_amd64=$!
+          build_arch arm64 &
+          pid_arm64=$!
+          status=0
+          wait "$pid_amd64" || status=$?
+          wait "$pid_arm64" || status=$?
+          [[ "$status" -eq 0 ]] || exit "$status"
+
+          amd64_digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$work_dir/amd64.json")
+          arm64_digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$work_dir/arm64.json")
+
+          docker buildx imagetools create --prefer-index=true --dry-run \
+            "${image}@${amd64_digest}" "${image}@${arm64_digest}" > "$work_dir/index.json"
+
+          platforms=$(jq -cer '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort' "$work_dir/index.json")
+          [[ "$platforms" == '["amd64","arm64"]' ]] || {
+            echo "::error::Merged OCI index must contain linux/amd64 and linux/arm64, got: $platforms" >&2
+            exit 1
+          }
+
+          media_type=$(jq -er '.mediaType // "application/vnd.oci.image.index.v1+json"' "$work_dir/index.json")
+          digest="sha256:$(sha256sum "$work_dir/index.json" | awk '{print $1}')"
+
+          # Push the combined OCI index strictly by digest (no tag) so nothing is
+          # publicly tagged until scanning, signing, and chart validation pass.
+          auth_token=$(printf 'user = "traversalext:%s"\n' "$DOCKERHUB_TOKEN" \
+            | curl --fail --silent --show-error --config - \
+              "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${IMAGE}:pull,push" \
+            | jq -er '.token')
+          pushed_digest=$(curl --fail --silent --show-error -D "$work_dir/headers.txt" -o /dev/null \
+            -X PUT \
+            -H "Authorization: Bearer ${auth_token}" \
+            -H "Content-Type: ${media_type}" \
+            --data-binary "@${work_dir}/index.json" \
+            "https://registry-1.docker.io/v2/${IMAGE}/manifests/${digest}" \
+            && awk 'tolower($1) == "docker-content-digest:" { gsub(/\r/, "", $2); print $2 }' "$work_dir/headers.txt" | tail -n1)
+          [[ "$pushed_digest" == "$digest" ]] || {
+            echo "::error::Registry returned digest '$pushed_digest', expected '$digest'" >&2
+            exit 1
+          }
+
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
   sign:
     needs: build
