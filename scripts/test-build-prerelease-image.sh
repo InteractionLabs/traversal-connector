@@ -267,4 +267,53 @@ FAKE_ECR_DIGEST=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
   expect_failure "ECR digest mismatch" "$builder" push --region us-west-2
 grep -Fq 'ECR tag digest does not match' "$temp/failure.out"
 
+expect_failure "depot project rejected in local mode" \
+  "$builder" local --depot-project abc123def4
+expect_failure "empty depot project ID rejected" \
+  "$builder" push --region us-west-2 --depot-project ''
+grep -Fq 'invalid Depot project ID:' "$temp/failure.out"
+expect_failure "invalid depot project ID" \
+  "$builder" push --region us-west-2 --depot-project 'BAD/ID'
+
+# Isolate PATH so a host-installed depot binary cannot hide a missing-CLI failure.
+mkdir -p "$temp/no-depot-bin"
+ln -s "$(command -v bash)" "$temp/no-depot-bin/bash"
+ln -s "$(command -v jq)" "$temp/no-depot-bin/jq"
+ln -s "$temp/bin/git" "$temp/no-depot-bin/git"
+ln -s "$temp/bin/aws" "$temp/no-depot-bin/aws"
+ln -s "$temp/bin/docker" "$temp/no-depot-bin/docker"
+expect_failure "missing depot binary" \
+  env PATH="$temp/no-depot-bin" "$builder" push --region us-west-2 --depot-project abc123def4
+grep -Fq 'depot is required when --depot-project is set' "$temp/failure.out"
+
+cat > "$temp/bin/depot" <<'FAKE_DEPOT'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%q ' "$@" >> "$FAKE_DEPOT_LOG"
+printf '\n' >> "$FAKE_DEPOT_LOG"
+while [[ $# -gt 0 ]]; do
+  if [[ "$1" == --metadata-file ]]; then
+    printf '{"containerimage.digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}\n' > "$2"
+    break
+  fi
+  shift
+done
+FAKE_DEPOT
+chmod +x "$temp/bin/depot"
+export FAKE_DEPOT_LOG="$temp/depot.log"
+: > "$FAKE_DEPOT_LOG"
+
+reset_logs
+output=$($builder push --region us-west-2 --depot-project abc123def4 --ecr-repository team/connector)
+grep -Fq 'build --project abc123def4 --platform linux/amd64\,linux/arm64 --target production --sbom=true --provenance=mode=max --push' "$FAKE_DEPOT_LOG"
+grep -Fq -- '--label org.opencontainers.image.source=https://github.com/InteractionLabs/traversal-connector' "$FAKE_DEPOT_LOG"
+grep -Fq -- '--label org.opencontainers.image.revision=abc1234000000000000000000000000000000000' "$FAKE_DEPOT_LOG"
+grep -Fq -- '--tag 000000000000.dkr.ecr.us-west-2.amazonaws.com/team/connector:prerelease-abc1234' "$FAKE_DEPOT_LOG"
+if grep -Fq 'buildx build' "$FAKE_DOCKER_LOG"; then
+  printf 'FAIL: docker buildx build invoked despite --depot-project\n' >&2
+  exit 1
+fi
+grep -Fq 'buildx imagetools inspect 000000000000.dkr.ecr.us-west-2.amazonaws.com/team/connector@sha256:aaaaaaaa' "$FAKE_DOCKER_LOG"
+grep -Fq 'Published unsigned prerelease image: 000000000000.dkr.ecr.us-west-2.amazonaws.com/team/connector@sha256:aaaaaaaa' <<<"$output"
+
 printf 'All prerelease image builder tests passed.\n'
