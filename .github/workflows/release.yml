@@ -406,16 +406,55 @@ jobs:
           # publication or verification does not succeed.
           scripts/publish-chart-oci.sh "verified-assets/$chart"
 
+          # Apply the public image tag only after the draft contains verified
+          # release assets. The digest was already scanned and signed. GitHub
+          # and Docker Hub cannot publish transactionally: if publishing the
+          # draft fails next, cleanup removes the draft and Git tag, but this
+          # already-validated public image tag may remain for the retry.
+          docker buildx imagetools create \
+            --tag "${IMAGE_REF}:${VERSION}" \
+            "${IMAGE_REF}@${DIGEST}"
+
           ecr_registry=${ECR_MIRROR_REPOSITORY%%/*}
           ecr_repository=${ECR_MIRROR_REPOSITORY#*/}
           echo "::add-mask::$ecr_registry"
           echo "::add-mask::$ecr_repository"
           [[ -n "$ecr_registry" && -n "$ecr_repository" ]]
           [[ "$ecr_registry" != "$ECR_MIRROR_REPOSITORY" ]]
-          describe_error=$(mktemp)
+          aws ecr get-login-password --region "$AWS_REGION" |
+            docker login --username AWS --password-stdin "$ecr_registry"
 
-          # Copy the chart Docker Hub holds to ECR by digest, with the chart
-          # mirror's own role, which accepts only releases from main.
+          describe_error=$(mktemp)
+          if existing_digest=$(aws ecr describe-images \
+            --region "$AWS_REGION" --repository-name "$ecr_repository" \
+            --image-ids "imageTag=$VERSION" \
+            --query 'imageDetails[0].imageDigest' --output text 2>"$describe_error"); then
+            [[ "$existing_digest" == "$DIGEST" ]] || {
+              echo "ECR release tag already has a different digest; refusing to overwrite." >&2
+              exit 1
+            }
+          else
+            grep -Fq 'ImageNotFoundException' "$describe_error" || {
+              cat "$describe_error" >&2
+              exit 1
+            }
+          fi
+          cosign copy "${IMAGE_REF}@${DIGEST}" "${ECR_MIRROR_REPOSITORY}:${VERSION}"
+          mirrored_digest=
+          for attempt in {1..5}; do
+            mirrored_digest=$(aws ecr describe-images \
+              --region "$AWS_REGION" --repository-name "$ecr_repository" \
+              --image-ids "imageTag=$VERSION" \
+              --query 'imageDetails[0].imageDigest' --output text 2>/dev/null || true)
+            [[ "$mirrored_digest" == "$DIGEST" ]] && break
+            [[ "$attempt" -eq 5 ]] || sleep 2
+          done
+          [[ "$mirrored_digest" == "$DIGEST" ]]
+          cosign verify --key cosign.pub "${ECR_MIRROR_REPOSITORY}@${DIGEST}"
+
+          # Once ECR has the image, copy the chart Docker Hub holds to ECR by
+          # digest, with the chart mirror's own role, which accepts only
+          # releases from main.
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
             chart_mirror_aws() {
               AWS_ACCESS_KEY_ID=$CHART_MIRROR_AWS_ACCESS_KEY_ID \
@@ -459,44 +498,6 @@ jobs:
             fi
           fi
 
-          # Apply the public image tag only after the draft contains verified
-          # release assets. The digest was already scanned and signed. GitHub
-          # and Docker Hub cannot publish transactionally: if publishing the
-          # draft fails next, cleanup removes the draft and Git tag, but this
-          # already-validated public image tag may remain for the retry.
-          docker buildx imagetools create \
-            --tag "${IMAGE_REF}:${VERSION}" \
-            "${IMAGE_REF}@${DIGEST}"
-
-          aws ecr get-login-password --region "$AWS_REGION" |
-            docker login --username AWS --password-stdin "$ecr_registry"
-
-          if existing_digest=$(aws ecr describe-images \
-            --region "$AWS_REGION" --repository-name "$ecr_repository" \
-            --image-ids "imageTag=$VERSION" \
-            --query 'imageDetails[0].imageDigest' --output text 2>"$describe_error"); then
-            [[ "$existing_digest" == "$DIGEST" ]] || {
-              echo "ECR release tag already has a different digest; refusing to overwrite." >&2
-              exit 1
-            }
-          else
-            grep -Fq 'ImageNotFoundException' "$describe_error" || {
-              cat "$describe_error" >&2
-              exit 1
-            }
-          fi
-          cosign copy "${IMAGE_REF}@${DIGEST}" "${ECR_MIRROR_REPOSITORY}:${VERSION}"
-          mirrored_digest=
-          for attempt in {1..5}; do
-            mirrored_digest=$(aws ecr describe-images \
-              --region "$AWS_REGION" --repository-name "$ecr_repository" \
-              --image-ids "imageTag=$VERSION" \
-              --query 'imageDetails[0].imageDigest' --output text 2>/dev/null || true)
-            [[ "$mirrored_digest" == "$DIGEST" ]] && break
-            [[ "$attempt" -eq 5 ]] || sleep 2
-          done
-          [[ "$mirrored_digest" == "$DIGEST" ]]
-          cosign verify --key cosign.pub "${ECR_MIRROR_REPOSITORY}@${DIGEST}"
           rm -f "$describe_error"
 
           latest_flag=--latest=false
