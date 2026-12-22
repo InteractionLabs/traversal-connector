@@ -596,13 +596,14 @@ upstreams would be affected before configuring anything.
 
 ### Remote config overrides
 
-With `TRAVERSAL_CONFIG_ENABLED=true` (`configUpdates.enabled: true` in Helm),
-Traversal can override the connector's settings without a redeploy.
-When turned off, the connector fetches nothing and runs only on its local settings.
+Traversal can override the connector's settings without a redeploy. From
+`0.14.0` this is on by default. To turn it off, set
+`TRAVERSAL_CONFIG_ENABLED=false` (`configUpdates.enabled: false` in Helm): the
+connector then fetches nothing and runs only on its local settings.
 
 | Variable | Default | Description |
 |---|---|---|
-| `TRAVERSAL_CONFIG_ENABLED` | `false` | Fetch Traversal's overrides at startup and apply them, then keep them current. |
+| `TRAVERSAL_CONFIG_ENABLED` | `true` | Fetch Traversal's overrides at startup and apply them, then keep them current. Startup fails if they cannot be fetched or applied. |
 
 The connector fetches `/v1/config-overrides/<connector-id>` from the controller's
 origin (its scheme, host and port), over the same mTLS, extra trust roots,

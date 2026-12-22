@@ -374,7 +374,7 @@ func TestLoad_SkipsLockedAndUnknownOverrides(t *testing.T) {
 func TestLoad_OTAOffFetchesNothing(t *testing.T) {
 	g := overridestest.New(t, testConnectorID)
 	g.ServeFile(t, map[string]string{"envName": "remote"})
-	setOTAEnv(t, g, map[string]string{"TRAVERSAL_CONFIG_ENABLED": ""})
+	setOTAEnv(t, g, map[string]string{"TRAVERSAL_CONFIG_ENABLED": "false"})
 	cfg, err := load(t.Context(), os.Getenv)
 	if err != nil {
 		t.Fatal(err)
@@ -506,19 +506,19 @@ func TestReload_Refused(t *testing.T) {
 	}
 }
 
-// TestLoadConfigEnableFlag: overrides are off by default, on with true, and
+// TestLoadConfigEnableFlag: overrides are on by default, off with false, and
 // an invalid flag stops startup rather than turn them off.
 func TestLoadConfigEnableFlag(t *testing.T) {
 	g := overridestest.New(t, testConnectorID)
 	setOTAEnv(t, g, map[string]string{"TRAVERSAL_CONFIG_ENABLED": ""})
 	cfg, err := Load(t.Context())
-	if err != nil || cfg.Static.ConfigEnabled {
-		t.Fatalf("OTA should default off: %v", err)
-	}
-	setOTAEnv(t, g, nil)
-	cfg, err = Load(t.Context())
 	if err != nil || !cfg.Static.ConfigEnabled {
-		t.Fatalf("OTA should be on: %v", err)
+		t.Fatalf("OTA should default on: %v", err)
+	}
+	setOTAEnv(t, g, map[string]string{"TRAVERSAL_CONFIG_ENABLED": "false"})
+	cfg, err = Load(t.Context())
+	if err != nil || cfg.Static.ConfigEnabled {
+		t.Fatalf("OTA should be off: %v", err)
 	}
 	setOTAEnv(t, g, map[string]string{"TRAVERSAL_CONFIG_ENABLED": "typo"})
 	if _, err = Load(t.Context()); err == nil {

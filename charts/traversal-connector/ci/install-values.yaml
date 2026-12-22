@@ -4,6 +4,9 @@ envName: chart-install-validation
 controllerURL: https://controller.example.invalid
 connectorID: 00000000-0000-4000-8000-00000000c1a7
 disableTelemetry: true
+# The synthetic controller serves no overrides, and startup fails without them.
+configUpdates:
+  enabled: false
 
 replicaCount: 1
 

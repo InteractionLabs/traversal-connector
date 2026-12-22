@@ -42,11 +42,12 @@ TOML format and validation.
 
 ## Remote config overrides
 
-Let Traversal override the connector's settings without a redeploy:
+Traversal can override the connector's settings without a redeploy. This is on
+by default. To run only on local settings, turn it off:
 
 ```yaml
 configUpdates:
-  enabled: true
+  enabled: false
 ```
 
 See [remote config overrides](../../README.md#remote-config-overrides).
