@@ -205,11 +205,11 @@ otel:
       limits:
         memory: 256Mi
 
-# ─── Remote config overrides (opt-in) ───────────────────────────────────────
-# Lets Traversal override the connector's settings without a redeploy. See the
-# repository README.
+# ─── Remote config overrides ────────────────────────────────────────────────
+# Lets Traversal override the connector's settings without a redeploy. Set
+# enabled: false to run only on local settings. See the repository README.
 configUpdates:
-  enabled: false
+  enabled: true
 
 # ─── Local-file redaction (opt-in) ───────────────────────────────────────────
 # Set enabled: true and exactly one source. See the repository README for the

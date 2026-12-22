@@ -184,7 +184,7 @@ type Static struct {
 
 	// ConfigEnabled turns on fetching Traversal's overrides of these settings
 	// (package config). It is the customer's off switch.
-	ConfigEnabled bool `key:"configUpdates.enabled" env:"TRAVERSAL_CONFIG_ENABLED" default:"false" show:"plain"`
+	ConfigEnabled bool `key:"configUpdates.enabled" env:"TRAVERSAL_CONFIG_ENABLED" default:"true" show:"plain"`
 
 	// Kubernetes and the Go runtime.
 

@@ -1274,10 +1274,13 @@ func TestLoad_TLSDirUnreadableKeyNamesFSGroup(t *testing.T) {
 }
 
 // clearEnv unsets every variable a setting is read from.
+// clearEnv unsets every setting, except that it turns config overrides off:
+// they are on by default, and Load would fetch them.
 func clearEnv() {
 	for _, f := range fields(&built{}) {
 		for _, name := range f.envs() {
 			_ = os.Unsetenv(name)
 		}
 	}
+	_ = os.Setenv("TRAVERSAL_CONFIG_ENABLED", "false")
 }

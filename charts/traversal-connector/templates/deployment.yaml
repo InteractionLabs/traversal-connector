@@ -339,10 +339,8 @@ spec:
             - name: UPSTREAM_TLS_KEY_FILE
               value: {{ .Values.upstreamTLS.keyFile | quote }}
             {{- end }}
-            {{- if .Values.configUpdates.enabled }}
             - name: TRAVERSAL_CONFIG_ENABLED
-              value: "true"
-            {{- end }}
+              value: {{ .Values.configUpdates.enabled | quote }}
             {{- if $redactionEnabled }}
             - name: REDACTION_RULES_FILE
               value: /etc/traversal/redaction-rules.toml

@@ -61,7 +61,8 @@ func connectorConfig(t *testing.T, spiffeID string) *config.Config {
 func loadConfig(t *testing.T, vars map[string]string) *config.Config {
 	t.Helper()
 	all := map[string]string{"ENV_NAME": "test", "ENV_LEVEL": "development",
-		"TRAVERSAL_CONNECTOR_ID": connector, "TRAVERSAL_CONTROLLER_URL": "http://edge.example.com"}
+		"TRAVERSAL_CONNECTOR_ID": connector, "TRAVERSAL_CONTROLLER_URL": "http://edge.example.com",
+		"TRAVERSAL_CONFIG_ENABLED": "false"}
 	maps.Copy(all, vars)
 	for k, v := range all {
 		t.Setenv(k, v)
