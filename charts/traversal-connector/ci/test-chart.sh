@@ -124,7 +124,7 @@ assert_not_contains "$tmp_dir/upstream-client-files.yaml" 'name: upstream-client
 render sidecar "$fixtures/sidecar-values.yaml"
 assert_contains "$tmp_dir/sidecar.yaml" 'name: telemetry-sidecar'
 assert_contains "$tmp_dir/sidecar.yaml" 'name: sidecar-traversal-connector-telemetry-sidecar'
-assert_contains "$tmp_dir/sidecar.yaml" 'name: ci-controller-tls'
+assert_contains "$tmp_dir/sidecar.yaml" 'secretName: "ci-controller-tls"'
 assert_contains "$tmp_dir/sidecar.yaml" 'value: "http://127.0.0.1:4318/v1/metrics"'
 sidecar_env() {
   awk -v want="$2" '$0 ~ "- name: " want "$" { getline; sub(/.*value: /, ""); print; exit }' "$1"
@@ -289,8 +289,31 @@ assert_contains "$tmp_dir/direct.yaml" $'            - name: TLS_DIR\n          
 assert_contains "$tmp_dir/direct.yaml" $'            - name: controller-tls\n              mountPath: /etc/traversal-tls/controller\n              readOnly: true'
 assert_contains "$tmp_dir/direct.yaml" $'        - name: controller-tls\n          secret:\n            secretName: "ci-controller-tls"\n            defaultMode: 0440\n            optional: true\n            items:\n              - key: tls.crt\n                path: tls.crt\n              - key: tls.key\n                path: tls.key\n              - key: ca.crt\n                path: ca.crt'
 assert_contains "$tmp_dir/upstream-existing.yaml" $'            secretName: "supplied-upstream-ca"\n            defaultMode: 0440\n            items:'
-# Only the public CA stays in the sidecar's env, and a Secret without it still starts.
-assert_contains "$tmp_dir/sidecar.yaml" $'            - name: OTLP_TLS_CA_PEM\n              valueFrom:\n                secretKeyRef:\n                  name: ci-controller-tls\n                  key: ca.crt\n                  optional: true'
+# The sidecar reads the CA from the same mount, through a path, never its content.
+assert_contains "$tmp_dir/sidecar.yaml" $'            - name: OTLP_TLS_CA_FILE\n              value: "/etc/traversal-tls/controller/ca.crt"'
+assert_contains "$tmp_dir/sidecar.yaml" 'ca_file   = sys.env("OTLP_TLS_CA_FILE")'
+assert_not_contains "$tmp_dir/sidecar.yaml" 'ca_pem'
+assert_contains "$tmp_dir/sidecar.yaml" $'          command:\n            - bash\n            - -c\n'
+# ca.crt is optional, and Alloy cannot start its exporter on a missing or empty
+# ca_file, so the entrypoint keeps OTLP_TLS_CA_FILE only for a CA with content
+# and hands Alloy its arguments unchanged.
+entrypoint=$(sed -n "s/^            - '\(.*exec alloy .*\)'\$/\1/p" "$tmp_dir/sidecar.yaml")
+[[ -n "$entrypoint" ]] || fail "sidecar: no entrypoint script that execs alloy"
+stub_bin="$tmp_dir/stub-bin"
+mkdir -p "$stub_bin"
+printf '#!/usr/bin/env bash\necho "ca=${OTLP_TLS_CA_FILE-unset} args=$*"\n' >"$stub_bin/alloy"
+chmod +x "$stub_bin/alloy"
+run_entrypoint() {
+  OTLP_TLS_CA_FILE=$1 PATH="$stub_bin:$PATH" bash -c "$entrypoint" alloy run /etc/telemetry-sidecar/config.alloy
+}
+printf -- '-----BEGIN CERTIFICATE-----\n' >"$tmp_dir/ca-present.crt"
+: >"$tmp_dir/ca-empty.crt"
+for case in present:"$tmp_dir/ca-present.crt" empty:unset missing:unset; do
+  label=${case%%:*} want=${case#*:}
+  actual=$(run_entrypoint "$tmp_dir/ca-$label.crt")
+  [[ "$actual" == "ca=$want args=run /etc/telemetry-sidecar/config.alloy" ]] ||
+    fail "sidecar entrypoint, CA file $label: got '$actual'"
+done
 # The mounts are 0440, readable only through the pod's fsGroup.
 assert_render_fails no-fsgroup 'podSecurityContext.fsGroup is required' "${common[@]}" --set podSecurityContext.fsGroup=null
 render fsgroup-other "$fixtures/direct-export-values.yaml" --set podSecurityContext.fsGroup=10001
@@ -589,5 +612,12 @@ render security-overrides "$fixtures/direct-export-values.yaml" \
   --set securityContext.runAsUser=10001
 assert_contains "$tmp_dir/security-overrides.yaml" $'      securityContext:\n        fsGroup: 65532\n        runAsGroup: 10001\n        seccompProfile:\n          type: RuntimeDefault'
 assert_contains "$tmp_dir/security-overrides.yaml" $'            readOnlyRootFilesystem: true\n            runAsGroup: 65532\n            runAsNonRoot: true\n            runAsUser: 10001\n            seccompProfile:\n              type: RuntimeDefault\n          env:'
+
+# Admission policies commonly reject a Secret passed through env, so no
+# container in any rendered scenario takes one through env or envFrom.
+for rendered in "$tmp_dir"/*.yaml; do
+  ! grep -Eq '^ +(- )?(secretKeyRef|secretRef):' "$rendered" ||
+    fail "$(basename "$rendered" .yaml): a container takes a Secret through env or envFrom"
+done
 
 echo "All chart tests passed."

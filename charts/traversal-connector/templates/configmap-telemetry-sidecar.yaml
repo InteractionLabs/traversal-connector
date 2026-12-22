@@ -246,7 +246,7 @@ data:
         tls {
           cert_file = "{{ include "traversal-connector.controllerTLSDir" . }}/tls.crt"
           key_file  = "{{ include "traversal-connector.controllerTLSDir" . }}/tls.key"
-          ca_pem    = sys.env("OTLP_TLS_CA_PEM")
+          ca_file   = sys.env("OTLP_TLS_CA_FILE")
           server_name = sys.env("OTLP_EGRESS_SERVER_NAME")
           include_system_ca_certs_pool = true
         }

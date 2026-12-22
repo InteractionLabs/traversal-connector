@@ -121,7 +121,8 @@ and `keyPEM` values through your existing secret-management workflow. For an
 existing Secret, restart the Deployment after updating it: the Secret is
 mounted at `/etc/traversal-tls/controller`, and the connector and sidecar read
 it only at startup. Inline certificate changes update the pod-template checksum
-automatically.
+automatically. `ca.crt` is optional: without it, or with it empty, both verify
+Traversal's endpoints against the system roots.
 
 The same startup-read and restart behavior applies to optional upstream mTLS
 client certificates (`upstreamTLS.clientCertSecret`, mounted at

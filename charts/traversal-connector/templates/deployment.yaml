@@ -417,6 +417,14 @@ spec:
           {{- end }}
           image: "{{ $sidecar.image.repository }}:{{ $sidecar.image.tag }}"
           imagePullPolicy: {{ $sidecar.image.pullPolicy }}
+          {{- /* ca.crt is optional in the controller Secret, and Alloy cannot start its
+                 exporter on a missing or empty ca_file. Dropping the path in that case
+                 leaves the system roots to verify the egress, as the connector does. */}}
+          command:
+            - bash
+            - -c
+            - '[ -s "$OTLP_TLS_CA_FILE" ] || unset OTLP_TLS_CA_FILE; exec alloy "$@"'
+            - alloy
           args:
             - run
             {{- /* File-backed export queue uses the file storage extension, which ships below the default GA stability gate. */}}
@@ -482,15 +490,8 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
-            {{- /* The client cert and key are read from the mounted Secret (see the
-                   controller-tls mount); only the public CA stays in env, because
-                   ca.crt is optional and Alloy's ca_file would fail on a missing file. */}}
-            - name: OTLP_TLS_CA_PEM
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $controllerSecret }}
-                  key: ca.crt
-                  optional: true
+            - name: OTLP_TLS_CA_FILE
+              value: {{ printf "%s/ca.crt" $controllerTLSDir | quote }}
           volumeMounts:
             - name: telemetry-sidecar-tmp
               mountPath: /tmp
