@@ -10,6 +10,7 @@ import (
 
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
@@ -38,6 +39,7 @@ func InitLogging(
 	tlsConfig *tls.Config,
 	egressProxyURL *url.URL,
 	connectTo string,
+	attrs ...attribute.KeyValue,
 ) (*slog.Logger, func(context.Context) error, error) {
 	jsonHandler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		AddSource: true,
@@ -58,7 +60,7 @@ func InitLogging(
 		slog.Group("transport", transport.LogFields()...),
 	)
 
-	res, err := NewResource(ctx, serviceName, envName)
+	res, err := NewResource(ctx, serviceName, envName, attrs...)
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to create OTLP resource",
 			"error", err)

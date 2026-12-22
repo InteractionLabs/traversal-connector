@@ -47,6 +47,9 @@ assert_contains "$tmp_dir/direct.yaml" 'image: "traversalext/traversal-connector
 assert_not_contains "$tmp_dir/direct.yaml" 'TRAVERSAL_CONTROLLER_CONNECT_TO'
 assert_not_contains "$tmp_dir/direct.yaml" 'OTEL_EXPORTER_OTLP_CONNECT_TO'
 
+# The connector attaches the chart's version to every signal and log line.
+assert_contains "$tmp_dir/direct.yaml" $'            - name: TRAVERSAL_CHART_VERSION\n              value: "0.0.0-dev"\n'
+
 render direct-connect-to "$fixtures/direct-export-values.yaml" \
   --set-string controllerConnectTo=edge-istio.traversal-gateways.svc.cluster.local:443 \
   --set-string otel.connectTo=telemetry-istio.traversal-gateways.svc.cluster.local:443
@@ -129,6 +132,12 @@ assert_contains "$tmp_dir/sidecar.yaml" 'value: "http://127.0.0.1:4318/v1/metric
 sidecar_env() {
   awk -v want="$2" '$0 ~ "- name: " want "$" { getline; sub(/.*value: /, ""); print; exit }' "$1"
 }
+# The sidecar stamps the chart's version on what it forwards and on its own
+# telemetry, as the connector does on what it exports directly.
+[[ "$(sidecar_env "$tmp_dir/sidecar.yaml" CHART_VERSION)" == '"0.0.0-dev"' ]] ||
+  fail "the sidecar's CHART_VERSION is not the chart version"
+[[ "$(grep -Fc 'resource.attributes[\"helm.chart.version\"]' "$tmp_dir/sidecar.yaml")" == 5 ]] ||
+  fail "the sidecar does not stamp helm.chart.version on every signal"
 # The sidecar has probes on Alloy's own health endpoints, as policies such as
 # Kyverno's require-pod-probes ask of every container.
 assert_contains "$tmp_dir/sidecar.yaml" "GET /-/healthy HTTP/1.0"

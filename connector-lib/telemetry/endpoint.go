@@ -27,6 +27,10 @@ const (
 	OTLPProtocolHTTPJSON = "http/json"
 )
 
+// ChartVersionKey is the resource attribute for the version of the Helm
+// chart that deployed the service. OpenTelemetry has no convention for it.
+const ChartVersionKey = attribute.Key("helm.chart.version")
+
 // IsGRPCProtocol returns true when the OTLP protocol value indicates
 // that the gRPC exporter should be used ("grpc" or "http/protobuf").
 // When false (including empty / "http/json"), the HTTP exporter is used.
@@ -169,13 +173,15 @@ func (t otlpTransport) overrideHTTPClient() *http.Client {
 	return &http.Client{Transport: transport, Timeout: 10 * time.Second}
 }
 
-// NewResource builds an OTel resource with standard service metadata.
-// Additional attributes can be injected by the operator via the
-// OTEL_RESOURCE_ATTRIBUTES environment variable (OpenTelemetry standard),
-// which is merged into the resource automatically.
+// NewResource builds an OTel resource with standard service metadata and
+// extra, such as service.version. Additional attributes can be injected by
+// the operator via the OTEL_RESOURCE_ATTRIBUTES environment variable
+// (OpenTelemetry standard), which is merged into the resource automatically
+// and wins over extra.
 func NewResource(
 	ctx context.Context,
 	serviceName, envName string,
+	extra ...attribute.KeyValue,
 ) (*resource.Resource, error) {
 	hostname, err := os.Hostname()
 	if err != nil {
@@ -190,16 +196,28 @@ func NewResource(
 		semconv.ServiceInstanceIDKey.String(hostname),
 		semconv.DeploymentEnvironmentKey.String(envName),
 	}
+	attrs = append(attrs, extra...)
 
 	slog.InfoContext(ctx, "building OTLP resource",
 		"service.name", serviceName,
 		"service.namespace", envName,
 		"service.instance.id", hostname,
 		"deployment.environment", envName,
+		slog.GroupAttrs("extra", slogAttrs(extra)...),
 		"total_attributes", len(attrs))
 
 	return resource.New(ctx,
 		resource.WithAttributes(attrs...),
 		resource.WithFromEnv(),
 	)
+}
+
+// slogAttrs converts OTel attributes to slog attributes, so stdout log lines
+// can carry the same metadata as the resource.
+func slogAttrs(attrs []attribute.KeyValue) []slog.Attr {
+	out := make([]slog.Attr, 0, len(attrs))
+	for _, a := range attrs {
+		out = append(out, slog.Any(string(a.Key), a.Value.AsInterface()))
+	}
+	return out
 }

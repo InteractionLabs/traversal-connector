@@ -102,6 +102,11 @@ type Static struct {
 	DisableTelemetry bool `key:"disableTelemetry"     env:"TRAVERSAL_DISABLE_TELEMETRY"         default:"false"               invalid:"default" show:"plain"`
 	// OTELServiceName is the service name on traces, metrics and logs.
 	OTELServiceName string `key:"otel.serviceName"     env:"OTEL_SERVICE_NAME"                   default:"traversal-connector"                   show:"plain" ota:"override"`
+	// ChartVersion is the version of the Helm chart that deployed the
+	// connector, which the chart sets. It is attached to every signal and log
+	// line beside the connector's own version. It is locked: it describes the
+	// deployment, not a choice.
+	ChartVersion string `key:"chartVersion"         env:"TRAVERSAL_CHART_VERSION"                                                             show:"plain"`
 	// OTLPProtocol selects the exporters' transport: "grpc" or
 	// "http/protobuf" is gRPC; "http/json" or "" is HTTP.
 	OTLPProtocol string `key:"otel.protocol"        env:"OTEL_EXPORTER_OTLP_PROTOCOL"                                                         show:"plain" ota:"override"`

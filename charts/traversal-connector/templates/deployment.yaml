@@ -211,6 +211,9 @@ spec:
             {{- end }}
             - name: TRAVERSAL_CONNECTOR_ID
               value: {{ required "connectorID is required" .Values.connectorID | quote }}
+            {{- /* Attached to every signal and log line as helm.chart.version. */}}
+            - name: TRAVERSAL_CHART_VERSION
+              value: {{ .Chart.Version | quote }}
             - name: UPSTREAM_TLS_VERIFY
               value: {{ .Values.upstreamTLS.verify | quote }}
             {{- with .Values.envLevel }}
@@ -460,6 +463,8 @@ spec:
                    attributes the forwarder rather than whatever it happens to be co-located with. */}}
             - name: SIDECAR_VERSION
               value: {{ $sidecar.image.tag | quote }}
+            - name: CHART_VERSION
+              value: {{ .Chart.Version | quote }}
             - name: ENV_NAME
               value: {{ required "envName is required" .Values.envName | quote }}
             - name: CONNECTOR_ID

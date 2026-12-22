@@ -53,6 +53,7 @@ data:
         statements = [
           "set(resource.attributes[\"service.name\"], \"" + sys.env("OTEL_SERVICE_NAME") + "\")",
           "set(resource.attributes[\"service.version\"], \"" + sys.env("SERVICE_VERSION") + "\")",
+          "set(resource.attributes[\"helm.chart.version\"], \"" + sys.env("CHART_VERSION") + "\")",
           "set(resource.attributes[\"traversal.customer.env.name\"], \"" + sys.env("ENV_NAME") + "\")",
           "set(resource.attributes[\"traversal.connector.id\"], \"" + sys.env("CONNECTOR_ID") + "\")",
           "set(resource.attributes[\"k8s.namespace.name\"], \"" + sys.env("K8S_NAMESPACE") + "\")",
@@ -68,6 +69,7 @@ data:
         statements = [
           "set(resource.attributes[\"service.name\"], \"" + sys.env("OTEL_SERVICE_NAME") + "\")",
           "set(resource.attributes[\"service.version\"], \"" + sys.env("SERVICE_VERSION") + "\")",
+          "set(resource.attributes[\"helm.chart.version\"], \"" + sys.env("CHART_VERSION") + "\")",
           "set(resource.attributes[\"traversal.customer.env.name\"], \"" + sys.env("ENV_NAME") + "\")",
           "set(resource.attributes[\"traversal.connector.id\"], \"" + sys.env("CONNECTOR_ID") + "\")",
           "set(resource.attributes[\"k8s.namespace.name\"], \"" + sys.env("K8S_NAMESPACE") + "\")",
@@ -87,6 +89,7 @@ data:
         statements = [
           "set(resource.attributes[\"service.name\"], \"" + sys.env("OTEL_SERVICE_NAME") + "\")",
           "set(resource.attributes[\"service.version\"], \"" + sys.env("SERVICE_VERSION") + "\")",
+          "set(resource.attributes[\"helm.chart.version\"], \"" + sys.env("CHART_VERSION") + "\")",
           "set(resource.attributes[\"traversal.customer.env.name\"], \"" + sys.env("ENV_NAME") + "\")",
           "set(resource.attributes[\"traversal.connector.id\"], \"" + sys.env("CONNECTOR_ID") + "\")",
           "set(resource.attributes[\"k8s.namespace.name\"], \"" + sys.env("K8S_NAMESPACE") + "\")",
@@ -146,6 +149,7 @@ data:
         statements = [
           "set(resource.attributes[\"service.name\"], \"traversal-connector-telemetry-sidecar\")",
           "set(resource.attributes[\"service.version\"], \"" + sys.env("SIDECAR_VERSION") + "\")",
+          "set(resource.attributes[\"helm.chart.version\"], \"" + sys.env("CHART_VERSION") + "\")",
           "set(resource.attributes[\"service.instance.id\"], \"" + sys.env("K8S_POD_NAME") + "\")",
           "set(resource.attributes[\"traversal.customer.env.name\"], \"" + sys.env("ENV_NAME") + "\")",
           "set(resource.attributes[\"traversal.connector.id\"], \"" + sys.env("CONNECTOR_ID") + "\")",
@@ -166,6 +170,7 @@ data:
         statements = [
           "set(resource.attributes[\"service.name\"], \"traversal-connector-telemetry-sidecar\")",
           "set(resource.attributes[\"service.version\"], \"" + sys.env("SIDECAR_VERSION") + "\")",
+          "set(resource.attributes[\"helm.chart.version\"], \"" + sys.env("CHART_VERSION") + "\")",
           "set(resource.attributes[\"service.instance.id\"], \"" + sys.env("K8S_POD_NAME") + "\")",
           "set(resource.attributes[\"traversal.customer.env.name\"], \"" + sys.env("ENV_NAME") + "\")",
           "set(resource.attributes[\"traversal.connector.id\"], \"" + sys.env("CONNECTOR_ID") + "\")",

@@ -10,6 +10,7 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/runtime"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/sdk/metric"
@@ -35,6 +36,7 @@ func InitMetrics(
 	tlsConfig *tls.Config,
 	egressProxyURL *url.URL,
 	connectTo string,
+	attrs ...attribute.KeyValue,
 ) (func(context.Context) error, error) {
 	if otlpEndpoint == "" {
 		slog.InfoContext(ctx,
@@ -52,7 +54,7 @@ func InitMetrics(
 		slog.Group("transport", transport.LogFields()...),
 	)
 
-	res, err := NewResource(ctx, serviceName, envName)
+	res, err := NewResource(ctx, serviceName, envName, attrs...)
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to create OTLP resource",
 			"error", err)

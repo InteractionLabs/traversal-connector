@@ -150,6 +150,7 @@ func TestLoad(t *testing.T) {
 				"TLS_CERT_BASE64":                     certPEM,
 				"TLS_KEY_BASE64":                      keyPEM,
 				"OTEL_SERVICE_NAME":                   "custom-traversal-connector",
+				"TRAVERSAL_CHART_VERSION":             "1.2.3",
 				"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "https://otlp.example.com:4317",
 				"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT":  "https://otlp.example.com:4317",
 				"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":    "https://otlp.example.com:4317",
@@ -168,6 +169,7 @@ func TestLoad(t *testing.T) {
 				s.TLSCert, s.TLSKey = &certPEM, &keyPEM
 				s.LegacyTLSEnvVars = []string{"TLS_CERT_BASE64", "TLS_KEY_BASE64"}
 				s.OTELServiceName = "custom-traversal-connector"
+				s.ChartVersion = "1.2.3"
 				s.OTLPMetricsEndpoint = "https://otlp.example.com:4317"
 				s.OTLPTracesEndpoint = "https://otlp.example.com:4317"
 				s.OTLPLogsEndpoint = "https://otlp.example.com:4317"
